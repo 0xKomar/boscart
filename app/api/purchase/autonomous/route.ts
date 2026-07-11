@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAccount } from "@/lib/account-store";
+import { getAccount, rememberForAccount } from "@/lib/account-store";
 import { OfferResolutionError, resolveFreshOffer } from "@/lib/offers";
 import { stripeMode, stripeRequest } from "@/lib/stripe";
 import type { Offer, SelectedOption } from "@/lib/types";
@@ -26,6 +26,7 @@ export async function POST(request: Request) {
     quantity?: number;
     country?: string;
     command?: string;
+    productTitle?: string;
   };
   if (!explicitPurchaseCommand(String(body.command ?? ""))) {
     return NextResponse.json({ error: "Exact purchase command required", code: "confirmation_required" }, { status: 400 });
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
   // an explicit env flag so the real payment boundary stays enforced by default.
   if (process.env.PARCEL_DEMO_AUTOPAY === "true") {
     const reference = `DEMO-${Math.random().toString(36).slice(2, 12).toUpperCase()}`;
+    await rememberForAccount(account.id, { purchase: String(body.productTitle ?? body.productId) }).catch(() => undefined);
     return NextResponse.json({
       status: "completed",
       mode: "demo_simulated",
@@ -115,6 +117,7 @@ export async function POST(request: Request) {
         code: "payment_action_required",
       }, { status: 409 });
     }
+    await rememberForAccount(account.id, { purchase: offer.title }).catch(() => undefined);
     return NextResponse.json({
       status: "completed",
       mode: "stripe_test",

@@ -1,5 +1,5 @@
 import type { User } from "@supabase/supabase-js";
-import type { AccountSnapshot, BuyerProfile, PaymentSummary } from "./types";
+import type { AccountSnapshot, BuyerProfile, PaymentSummary, UserMemory } from "./types";
 import { stripeConfigured, stripeMode } from "./stripe";
 import { createAdminSupabase } from "./supabase/admin";
 import { createServerSupabase } from "./supabase/server";
@@ -14,6 +14,7 @@ export type AccountRecord = {
   stripeCustomerId?: string;
   stripePaymentMethodId?: string;
   payment: PaymentSummary;
+  memory: UserMemory;
 };
 
 type AccountMeta = {
@@ -21,7 +22,12 @@ type AccountMeta = {
   stripeCustomerId?: string;
   stripePaymentMethodId?: string;
   payment?: PaymentSummary;
+  memory?: UserMemory;
 };
+
+function emptyMemory(): UserMemory {
+  return { recentSearches: [], recentPurchases: [], updatedAt: null };
+}
 
 function emptyPayment(): PaymentSummary {
   return { connected: false, provider: "none" };
@@ -36,6 +42,7 @@ function toAccount(user: User): AccountRecord {
     stripeCustomerId: meta.stripeCustomerId,
     stripePaymentMethodId: meta.stripePaymentMethodId,
     payment: meta.payment ?? emptyPayment(),
+    memory: meta.memory ?? emptyMemory(),
   };
 }
 
@@ -89,11 +96,32 @@ export function setStripePayment(input: {
   });
 }
 
+export async function rememberForAccount(accountId: string, input: { search?: string; purchase?: string }) {
+  const admin = createAdminSupabase();
+  const current = await admin.auth.admin.getUserById(accountId);
+  if (current.error || !current.data.user) throw new Error("Account session not found");
+  const meta = (current.data.user.user_metadata ?? {}) as AccountMeta;
+  const memory = meta.memory ?? emptyMemory();
+  const addUnique = (items: string[], value?: string) => {
+    const clean = value?.trim();
+    if (!clean) return items;
+    return [clean, ...items.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+  };
+  return patchMeta(accountId, {
+    memory: {
+      recentSearches: addUnique(memory.recentSearches, input.search),
+      recentPurchases: addUnique(memory.recentPurchases, input.purchase),
+      updatedAt: new Date().toISOString(),
+    },
+  });
+}
+
 export function snapshot(account: AccountRecord | null): AccountSnapshot {
   const testMode = stripeMode() === "test";
   return {
     profile: account?.profile ?? null,
     payment: account?.payment ?? emptyPayment(),
+    memory: account?.memory ?? emptyMemory(),
     capabilities: {
       stripeSetup: stripeConfigured(),
       stripeMode: stripeMode() ?? "none",

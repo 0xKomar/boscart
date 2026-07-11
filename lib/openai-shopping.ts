@@ -41,7 +41,7 @@ async function responseJson<T>(body: Record<string, unknown>): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-export async function analyzeShoppingIntent(query: string, country: string): Promise<ShoppingIntent> {
+export async function analyzeShoppingIntent(query: string, country: string, memoryContext = "No previous shopping history."): Promise<ShoppingIntent> {
   return responseJson<ShoppingIntent>({
     model: shoppingModel,
     reasoning: { effort: "low" },
@@ -49,9 +49,9 @@ export async function analyzeShoppingIntent(query: string, country: string): Pro
     input: [
       {
         role: "system",
-        content: "Extract a shopping search intent. Preserve concrete constraints. Prices use minor currency units. Do not infer private traits.",
+        content: "Extract a shopping search intent. Preserve concrete constraints. Prices use minor currency units. Use account memory only as a soft preference when relevant; the current request always wins. Do not infer private or sensitive traits.",
       },
-      { role: "user", content: `Buyer country: ${country}\nRequest: ${query}` },
+      { role: "user", content: `Buyer country: ${country}\nAccount memory: ${memoryContext}\nCurrent request: ${query}` },
     ],
     text: {
       format: {

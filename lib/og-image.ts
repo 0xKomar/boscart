@@ -1,4 +1,4 @@
-import type { RankedOffer } from "./types";
+import type { Offer } from "./types";
 
 const PLACEHOLDER = "/product-placeholder.svg";
 
@@ -47,13 +47,13 @@ export async function fetchOgImage(pageUrl: string): Promise<string> {
   }
 }
 
-function needsImage(offer: RankedOffer) {
+function needsImage(offer: Offer) {
   return !offer.imageUrl || offer.imageUrl.endsWith(PLACEHOLDER) || !offer.imageUrl.startsWith("https://");
 }
 
 // Enrich offers that are missing a usable image by scraping the product page.
 // Shopify offers already carry catalog media, so they are skipped.
-export async function enrichOfferImages(offers: RankedOffer[]): Promise<RankedOffer[]> {
+export async function enrichOfferImages<T extends Offer>(offers: T[]): Promise<T[]> {
   return Promise.all(
     offers.map(async (offer) => {
       if (offer.source === "shopify_ucp" || !needsImage(offer) || !offer.productUrl) return offer;
@@ -61,4 +61,40 @@ export async function enrichOfferImages(offers: RankedOffer[]): Promise<RankedOf
       return image ? { ...offer, imageUrl: image } : offer;
     }),
   );
+}
+
+async function imageIsReachable(imageUrl: string) {
+  if (!imageUrl.startsWith("https://")) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(imageUrl, {
+      signal: controller.signal,
+      redirect: "follow",
+      headers: { accept: "image/*", range: "bytes=0-2047" },
+      cache: "no-store",
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    await response.body?.cancel();
+    return response.ok && contentType.toLowerCase().startsWith("image/");
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Validate photos before selection. Offers with working images come first;
+// broken images are retained as last-resort candidates with a local fallback.
+export async function prioritizeOffersWithImages<T extends Offer>(offers: T[]) {
+  const enriched = await enrichOfferImages(offers);
+  const checked = await Promise.all(enriched.map(async (offer) => ({
+    offer,
+    valid: await imageIsReachable(offer.imageUrl),
+  })));
+  const withImages = checked.filter((item) => item.valid).map((item) => item.offer);
+  const withoutImages = checked
+    .filter((item) => !item.valid)
+    .map((item) => ({ ...item.offer, imageUrl: PLACEHOLDER } as T));
+  return { offers: [...withImages, ...withoutImages], withImages: withImages.length };
 }

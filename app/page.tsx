@@ -110,7 +110,7 @@ function isPurchaseCommand(value: string) {
 function Brand() {
   return (
     <div className="brand" aria-label="Boscart home">
-      <span className="brand-glyph"><img src="/cart-logo.jpg" alt="" /></span>
+      <span className="brand-glyph"><img src="/cart-logo-transparent.png" alt="" /></span>
       <span>Boscart</span>
     </div>
   );
@@ -394,6 +394,15 @@ function HomeView({
   onDictate: () => void;
   onAccount: () => void;
 }) {
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const firstName = account.profile?.fullName?.trim().split(/\s+/)[0] || "there";
+  const remembered = account.memory.recentPurchases[0] ?? account.memory.recentSearches[0];
+  const memoryLine = account.memory.recentPurchases[0]
+    ? `I remember you recently chose ${account.memory.recentPurchases[0]}. I’ll keep that context in mind.`
+    : remembered
+      ? `Last time you were looking for ${remembered}. I’ll use your saved preferences as extra context.`
+      : "As we shop together, I’ll remember your searches and purchases to make future suggestions more personal.";
   return (
     <main className="home-shell">
       <header className="app-header">
@@ -404,9 +413,8 @@ function HomeView({
         </button>
       </header>
       <section className="search-hero">
-        <div className="hero-mark"><Sparkle weight="fill" /></div>
-        <h1>Tell me what to buy for you</h1>
-        <p>Describe the product, budget, and what matters. Voice records your request only.</p>
+        <h1>{greeting}, {firstName}</h1>
+        <p>{memoryLine}</p>
         <SearchComposer
           value={query}
           onChange={setQuery}
@@ -553,6 +561,44 @@ function ResultsView({
   chat: ChatMessage[];
   asking: boolean;
 }) {
+  const [carouselMoving, setCarouselMoving] = useState(false);
+  const [chatHotZone, setChatHotZone] = useState(false);
+  const carouselStopTimer = useRef<number | null>(null);
+  const chatThreadRef = useRef<HTMLDivElement | null>(null);
+  const markCarouselMoving = () => {
+    setCarouselMoving(true);
+    if (carouselStopTimer.current !== null) window.clearTimeout(carouselStopTimer.current);
+    carouselStopTimer.current = window.setTimeout(() => setCarouselMoving(false), 320);
+  };
+  useEffect(() => () => {
+    if (carouselStopTimer.current !== null) window.clearTimeout(carouselStopTimer.current);
+  }, []);
+  useEffect(() => {
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      setChatHotZone(true);
+      return;
+    }
+    const trackPointer = (event: PointerEvent) => {
+      const overChat = event.target instanceof Element && Boolean(event.target.closest(".floating-command"));
+      setChatHotZone(overChat || event.clientY >= window.innerHeight * 0.8);
+    };
+    const hideChat = () => setChatHotZone(false);
+    window.addEventListener("pointermove", trackPointer, { passive: true });
+    document.documentElement.addEventListener("mouseleave", hideChat);
+    return () => {
+      window.removeEventListener("pointermove", trackPointer);
+      document.documentElement.removeEventListener("mouseleave", hideChat);
+    };
+  }, []);
+  useEffect(() => {
+    const thread = chatThreadRef.current;
+    if (!thread) return;
+    const frame = window.requestAnimationFrame(() => {
+      thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [chat.length, asking]);
+
   return (
     <main className="results-shell">
       <header className="results-header">
@@ -561,16 +607,11 @@ function ResultsView({
         <button className="account-button" onClick={onAccount} aria-label="Open account"><User weight="bold" /></button>
       </header>
       <section className="results-intro">
-        <div><h1>Five best matches</h1><p>{intent?.summary}</p></div>
-        <div className="source-summary">
-          <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers</span>
-          <span>Multi-agent ranked</span>
-          <span>Accuracy audited</span>
-        </div>
+        <div><h1>Five best matches</h1></div>
       </section>
       {offers.length > 0 ? (
         <>
-          <section className="results-track" aria-label="Product offers">
+          <section className="results-track" aria-label="Product offers" onPointerDown={markCarouselMoving} onScroll={markCarouselMoving}>
             {offers.map((offer) => (
               <OfferCard
                 key={offer.offerId}
@@ -589,9 +630,15 @@ function ResultsView({
       ) : (
         <section className="empty-results"><ShoppingBagOpen weight="duotone" /><h2>No verified offers</h2><p>Try a broader product description or remove one constraint.</p><button className="primary-button" onClick={onNewSearch}>Try again</button></section>
       )}
-      <div className="floating-command">
+      {!chatHotZone && !carouselMoving && (
+        <div className="chat-reveal-hint" aria-hidden="true">
+          <span>Move your cursor down to open chat</span>
+          <span className="chat-reveal-arrow">↓</span>
+        </div>
+      )}
+      <div className={`floating-command ${carouselMoving || !chatHotZone ? "chat-hidden" : ""}`}>
         {(chat.length > 0 || asking) && (
-          <div className="chat-thread" aria-live="polite">
+          <div className="chat-thread" ref={chatThreadRef} aria-live="polite">
             {chat.map((message) => (
               <div key={message.id} className={`chat-bubble ${message.role}`}>
                 {message.role === "user" && message.offerTitle && <span className="chat-bubble-tag">{message.offerTitle}</span>}
@@ -848,6 +895,7 @@ export default function Home() {
         sources: SearchSources;
         warning?: string;
       }>("/api/discovery/search", { query: text, country: account?.profile?.country ?? "PL" });
+      await loadAccount().catch(() => null);
       clearStageTimers();
       setStage(3);
       setOffers(data.offers);
@@ -995,9 +1043,11 @@ export default function Home() {
         quantity: 1,
         country: account?.profile?.country ?? "PL",
         command: approvedCommand,
+        productTitle: offer.title,
       });
       // On success, hold for the full animation; on failure, reject early.
       const [result] = await Promise.all([request, minAnimation]);
+      await loadAccount().catch(() => null);
       timers.forEach(window.clearTimeout);
       setPurchase({ kind: "done", reference: result.orderReference, mode: result.mode, title: offer.title });
     } catch (caught) {

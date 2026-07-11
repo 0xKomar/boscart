@@ -8,8 +8,9 @@ import {
   rankOffers,
   searchOpenWeb,
 } from "@/lib/openai-shopping";
-import { enrichOfferImages } from "@/lib/og-image";
+import { prioritizeOffersWithImages } from "@/lib/og-image";
 import type { Offer, ShoppingIntent } from "@/lib/types";
+import { getAccount, rememberForAccount } from "@/lib/account-store";
 
 function dedupeOffers(offers: Offer[]) {
   const seen = new Set<string>();
@@ -32,6 +33,7 @@ function fallbackIntent(query: string, country: string): ShoppingIntent {
 }
 
 export async function POST(request: Request) {
+  const account = await getAccount();
   const body = (await request.json().catch(() => ({}))) as { query?: string; country?: string };
   const query = String(body.query ?? "").trim();
   const country = String(body.country ?? "PL").trim().toUpperCase();
@@ -41,11 +43,15 @@ export async function POST(request: Request) {
   if (!/^[A-Z]{2}$/.test(country)) return NextResponse.json({ error: "Invalid country" }, { status: 400 });
 
   let intent = fallbackIntent(query, country);
+  const memoryContext = account
+    ? `Recent searches: ${account.memory.recentSearches.join("; ") || "none"}. Recent purchases: ${account.memory.recentPurchases.join("; ") || "none"}.`
+    : "No previous shopping history.";
   try {
-    intent = await analyzeShoppingIntent(query, country);
+    intent = await analyzeShoppingIntent(query, country, memoryContext);
   } catch (error) {
     console.error("Intent analysis failed", error instanceof Error ? error.message : error);
   }
+  if (account) await rememberForAccount(account.id, { search: intent.summary || query }).catch(() => undefined);
 
   // Agent 1 — discovery. General OpenAI web search across the whole internet.
   // Shopify is intentionally not used. Google Shopping supplements when a
@@ -67,15 +73,21 @@ export async function POST(request: Request) {
   const [online, google] = await Promise.all([webPromise, googlePromise]);
   const candidates = dedupeOffers([...online, ...google]);
 
+  // Prefer products whose image endpoint is actually reachable. If at least
+  // five have photos, placeholder candidates never enter final selection.
+  const prioritized = await prioritizeOffersWithImages(candidates);
+  const selectionPool = prioritized.withImages >= 5
+    ? prioritized.offers.slice(0, prioritized.withImages)
+    : prioritized.offers;
+
   // Matching engine — embed intent + candidates, shortlist by cosine similarity.
-  const { shortlist, similarity } = await matchByEmbedding(candidates, intent, 12);
+  const { shortlist, similarity } = await matchByEmbedding(selectionPool, intent, 12);
   // Agent 2 — selector. Chooses the five best from the shortlist.
   const selected = await rankOffers(shortlist, intent);
   const withSimilarity = selected.map((offer) => ({ ...offer, similarity: similarity[offer.offerId] }));
   // Agent 3 — accuracy auditor. Scores each pick against the buyer's specifics.
   const audited = await auditOffers(withSimilarity, intent);
-  // Backfill product photos for non-Shopify offers that came back without one.
-  const offers = await enrichOfferImages(audited);
+  const offers = audited;
 
   return NextResponse.json({
     offers,

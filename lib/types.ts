@@ -28,9 +28,16 @@ export type PaymentSummary = {
   mode?: "test" | "live";
 };
 
+export type UserMemory = {
+  recentSearches: string[];
+  recentPurchases: string[];
+  updatedAt: string | null;
+};
+
 export type AccountSnapshot = {
   profile: BuyerProfile | null;
   payment: PaymentSummary;
+  memory: UserMemory;
   capabilities: {
     stripeSetup: boolean;
     stripeMode: "test" | "live" | "none";
