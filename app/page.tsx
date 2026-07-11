@@ -664,7 +664,7 @@ function ResultsView({
             {purchase.kind === "working" && <><SpinnerGap className="purchase-spinner spin" /><h2>Securing this purchase</h2><p>{purchase.message}</p><div className="purchase-progress" aria-hidden="true"><span /></div></>}
             {purchase.kind === "done" && <><span className="purchase-success"><Check weight="bold" /></span><h2>Order confirmed</h2>{purchase.title && <p>{purchase.title}</p>}<p className="purchase-reference">Reference: {purchase.reference}</p><small>{purchase.mode === "stripe_test" ? "Stripe test payment and test fulfillment" : purchase.mode === "demo_simulated" ? "Simulated demo order — no card charged, nothing shipped" : purchase.mode === "browser_agent" ? "Checkout completed on the store by the browser agent" : "Provider-confirmed order"}</small><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></>}
             {purchase.kind === "blocked" && <><span className="purchase-blocked"><WarningCircle weight="fill" /></span><h2>Autopay unavailable</h2><p>{purchase.message}</p><small>No payment was created.</small></>}
-            {purchase.kind === "handoff" && <><span className="purchase-confirm"><ShieldCheck weight="duotone" /></span><h2>Checkout ready at {purchase.seller}</h2>{purchase.title && <p>{purchase.title}</p>}<small>{purchase.message}</small><div className="purchase-actions"><a className="secondary-button" href={purchase.productUrl} target="_blank" rel="noreferrer">Open store</a><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></div></>}
+            {purchase.kind === "handoff" && <><span className="purchase-confirm"><ShieldCheck weight="duotone" /></span><h2>Checkout ready at {purchase.seller}</h2>{purchase.title && <p>{purchase.title}</p>}<small>{purchase.message}</small><small>The order is prepared up to the payment step — nothing was placed or paid. Approve the final payment to complete it.</small><div className="purchase-actions"><a className="secondary-button" href={purchase.productUrl} target="_blank" rel="noreferrer">Open store</a><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></div></>}
           </section>
         </div>
       )}
@@ -1069,7 +1069,7 @@ export default function Home() {
       } catch {
         /* ignore poll errors */
       }
-    }, 1200);
+    }, 350);
     const stop = () => {
       timers.forEach(window.clearTimeout);
       window.clearInterval(poll);
@@ -1091,9 +1091,10 @@ export default function Home() {
         timeoutMs: 240000,
       });
       stop();
-      if (result.outcome === "done") {
-        setPurchase({ kind: "done", reference: `AGENT-${runId.slice(0, 8).toUpperCase()}`, mode: "browser_agent", title: offer.title });
-      } else if (result.reachedCheckout) {
+      // stop_before_pay is on, so the agent NEVER places the order — reaching the
+      // review/pay page means the order is *prepared*, not purchased. Report that
+      // honestly as "checkout ready", not "order confirmed".
+      if (result.reachedCheckout) {
         setPurchase({ kind: "handoff", title: offer.title, seller: offer.seller.name, message: result.reason, productUrl: result.productUrl });
       } else {
         setPurchase({ kind: "blocked", message: result.reason || "The browser agent could not complete checkout.", code: result.outcome });
