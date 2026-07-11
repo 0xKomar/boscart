@@ -1,63 +1,74 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { AccountSettings, Offer, PurchaseApproval, SelectedOption } from "@/lib/types";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChatCircleDots,
+  Check,
+  CreditCard,
+  GlobeHemisphereWest,
+  LockKey,
+  MagnifyingGlass,
+  MapPin,
+  Microphone,
+  ShieldCheck,
+  ShoppingBagOpen,
+  SignOut,
+  Sparkle,
+  SpinnerGap,
+  Stop,
+  User,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
+import type { AccountSnapshot, BuyerProfile, RankedOffer, ShoppingIntent } from "@/lib/types";
 
-type ChatMessage = { id: string; role: "agent" | "user"; text: string };
-type AuditEvent = { time: string; title: string; detail: string; tone?: "active" | "done" | "warn" };
-type CatalogMode = "demo" | "live" | "demo_fallback";
-type RealtimeFunctionCall = {
-  type?: string;
-  name?: string;
-  call_id?: string;
-  arguments?: string;
-};
-type RealtimeEvent = {
-  type?: string;
-  transcript?: string;
-  error?: { message?: string };
-  response?: { output?: RealtimeFunctionCall[] };
+type View = "boot" | "auth" | "details" | "payment" | "home" | "searching" | "results";
+type SearchSources = { shopify: number; googleShopping: number; onlineAgent: number; model: string };
+type PurchaseState =
+  | { kind: "idle" }
+  | { kind: "confirm"; offer: RankedOffer; command: string }
+  | { kind: "working"; message: string }
+  | { kind: "done"; reference: string; mode: string; title?: string }
+  | { kind: "blocked"; message: string; code?: string };
+
+type ChatMessage = { id: string; role: "user" | "assistant"; text: string; offerTitle?: string };
+
+const blankProfile: BuyerProfile = {
+  fullName: "",
+  email: "",
+  phone: "",
+  addressLine1: "",
+  addressLine2: "",
+  city: "",
+  postalCode: "",
+  country: "PL",
 };
 
-const initialMessages: ChatMessage[] = [
+const loadingStages = [
   {
-    id: "welcome",
-    role: "agent",
-    text: "Tell me what you want to buy. I’ll compare live offers, pin the exact variant, and ask before checkout opens.",
+    label: "Understanding your request",
+    agent: "Intent agent",
+    steps: ["Reading what you asked for", "Extracting budget and constraints", "Locking country and currency"],
+  },
+  {
+    label: "Searching the whole web",
+    agent: "Discovery agent",
+    steps: ["Querying stores across the internet", "Scanning retailers and marketplaces", "Opening product pages", "Pulling live prices and stock"],
+  },
+  {
+    label: "Matching and selecting five best",
+    agent: "Matching + selector agents",
+    steps: ["Embedding your intent", "Scoring semantic similarity", "Shortlisting closest matches", "Selecting the top five"],
+  },
+  {
+    label: "Auditing accuracy to your specs",
+    agent: "Accuracy auditor",
+    steps: ["Checking budget fit", "Verifying specs and availability", "Scoring match to your needs"],
   },
 ];
-
-const defaultAccountSettings: AccountSettings = {
-  buyer: {
-    fullName: "",
-    email: "",
-    phone: "",
-    addressLine1: "",
-    addressLine2: "",
-    city: "",
-    postalCode: "",
-    country: "PL",
-  },
-  preferredWallet: "shop_pay",
-  billingSameAsShipping: true,
-  allowConversationalApproval: true,
-  automaticCheckoutWhenSupported: true,
-};
-
-const accountStorageKey = "parcel-account-settings-v1";
-
-function isExactPurchaseConfirmation(text: string) {
-  const normalized = text.toLowerCase().replace(/[^a-z\s]/g, "").replace(/\s+/g, " ").trim();
-  return ["confirm purchase", "i confirm purchase", "i confirm this purchase"].includes(normalized);
-}
-
-function profileComplete(settings: AccountSettings) {
-  const buyer = settings.buyer;
-  return Boolean(
-    buyer.fullName.trim() && buyer.email.trim() && buyer.addressLine1.trim() &&
-    buyer.city.trim() && buyer.postalCode.trim() && buyer.country.trim(),
-  );
-}
 
 function money(amountMinor: number, currency: string) {
   return new Intl.NumberFormat("en-PL", {
@@ -67,617 +78,961 @@ function money(amountMinor: number, currency: string) {
   }).format(amountMinor / 100);
 }
 
-function timeNow() {
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(new Date());
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong";
 }
 
-function messageText(error: unknown) {
-  return error instanceof Error ? error.message : "Unexpected error";
-}
-
-async function postJson<T>(path: string, body?: unknown) {
+async function jsonRequest<T>(path: string, body?: unknown) {
   const response = await fetch(path, {
-    method: "POST",
+    method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`);
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
+  if (!response.ok) {
+    const error = new Error(data.error ?? `Request failed (${response.status})`) as Error & { code?: string };
+    error.code = data.code;
+    throw error;
+  }
   return data;
 }
 
-function defaultSelections(offer: Offer) {
-  return Object.fromEntries(
-    offer.options.flatMap((option) => {
-      const selected = offer.selectedOptions.find(
-        (current) => current.name.toLowerCase() === option.name.toLowerCase(),
-      );
-      const label = selected?.label ?? option.values[0];
-      return label ? [[option.name, label]] : [];
-    }),
+function isPurchaseCommand(value: string) {
+  const raw = value.trim().toLowerCase();
+  if (raw.includes("?")) return false;
+  const normalized = raw.replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return false;
+  // Skip questions about buying ("can I buy this elsewhere", "how do I order").
+  if (/^(how|where|can|could|is|are|does|do|what|why|which|should|would|will)\b/.test(normalized)) return false;
+  return /\b(buy|purchase|order|checkout)\b/.test(normalized);
+}
+
+function Brand() {
+  return (
+    <div className="brand" aria-label="Boscart home">
+      <span className="brand-glyph"><img src="/cart-logo.jpg" alt="" /></span>
+      <span>Boscart</span>
+    </div>
   );
 }
 
-function selectedOptionList(offer: Offer, values: Record<string, string>): SelectedOption[] {
-  const fromControls = offer.options.flatMap((option) => {
-    const label = values[option.name];
-    return label ? [{ name: option.name, label }] : [];
-  });
-  return fromControls.length > 0 ? fromControls : offer.selectedOptions;
+function DictationButton({
+  active,
+  disabled,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`icon-action ${active ? "recording" : ""}`}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={active ? "Stop dictation" : label}
+    >
+      {active ? <Stop weight="fill" /> : <Microphone weight="bold" />}
+    </button>
+  );
 }
 
-function Icon({ children }: { children: React.ReactNode }) {
-  return <span className="icon" aria-hidden="true">{children}</span>;
+function AuthView({
+  busy,
+  error,
+  onSubmit,
+}: {
+  busy: boolean;
+  error: string;
+  onSubmit: (mode: "login" | "signup", email: string, password: string) => void;
+}) {
+  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const signup = mode === "signup";
+
+  return (
+    <main className="onboarding-shell">
+      <section className="onboarding-form-panel">
+        <header className="onboarding-header"><Brand /><span>{signup ? "Create account" : "Welcome back"}</span></header>
+        <div className="onboarding-copy">
+          <span className="onboarding-count">Step 1</span>
+          <h1>{signup ? "Create your Boscart account" : "Sign in to Boscart"}</h1>
+          <p>{signup ? "One account keeps your delivery details and payment ready for every purchase." : "Your saved details and payment are waiting."}</p>
+        </div>
+        <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(mode, email, password); }}>
+          <label className="field full-field">
+            <span>Email</span>
+            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
+          </label>
+          <label className="field full-field">
+            <span>Password</span>
+            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={signup ? "new-password" : "current-password"} minLength={8} required />
+          </label>
+          {signup && <p className="field-hint">At least 8 characters.</p>}
+          {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
+          <button className="primary-button full-field" type="submit" disabled={busy}>
+            {busy ? <SpinnerGap className="spin" /> : <LockKey weight="bold" />}
+            {signup ? "Create account" : "Sign in"}
+          </button>
+        </form>
+        <button className="text-link" type="button" onClick={() => setMode(signup ? "login" : "signup")}>
+          {signup ? "Already have an account? Sign in" : "New here? Create an account"}
+        </button>
+      </section>
+      <BrandAside headline={<>Tell it what to&nbsp;buy.<br />It finds the best&nbsp;five.</>} sub="Boscart searches the whole web, matches offers to your needs, and prepares checkout." />
+    </main>
+  );
+}
+
+function BrandAside({ headline, sub }: { headline: ReactNode; sub: string }) {
+  return (
+    <aside className="onboarding-visual" aria-hidden="true">
+      <span className="visual-brandmark"><img src="/cart-logo.jpg" alt="" /></span>
+      <h2 className="visual-headline">{headline}</h2>
+      <p className="visual-sub">{sub}</p>
+      <div className="visual-note"><ShieldCheck weight="fill" /><span>Encrypted account &amp; checkout</span></div>
+    </aside>
+  );
+}
+
+function DetailsOnboarding({
+  initial,
+  busy,
+  error,
+  onSubmit,
+}: {
+  initial: BuyerProfile;
+  busy: boolean;
+  error: string;
+  onSubmit: (profile: BuyerProfile) => void;
+}) {
+  const [profile, setProfile] = useState(initial);
+  const update = (key: keyof BuyerProfile, value: string) => {
+    setProfile((current) => ({ ...current, [key]: value }));
+  };
+
+  return (
+    <main className="onboarding-shell">
+      <section className="onboarding-form-panel">
+        <header className="onboarding-header"><Brand /><span>Personal details</span></header>
+        <div className="onboarding-copy">
+          <span className="onboarding-count">1 of 2</span>
+          <h1>Where should we send it?</h1>
+          <p>Save delivery details once. Boscart uses them only to prepare your purchase.</p>
+        </div>
+        <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(profile); }}>
+          <label className="field full-field">
+            <span>Full name</span>
+            <input value={profile.fullName} onChange={(event) => update("fullName", event.target.value)} autoComplete="name" required />
+          </label>
+          <label className="field">
+            <span>Email</span>
+            <input type="email" value={profile.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" required />
+          </label>
+          <label className="field">
+            <span>Phone</span>
+            <input type="tel" value={profile.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" />
+          </label>
+          <label className="field full-field">
+            <span>Address</span>
+            <input value={profile.addressLine1} onChange={(event) => update("addressLine1", event.target.value)} autoComplete="address-line1" required />
+          </label>
+          <label className="field full-field">
+            <span>Apartment, suite, or floor</span>
+            <input value={profile.addressLine2} onChange={(event) => update("addressLine2", event.target.value)} autoComplete="address-line2" />
+          </label>
+          <label className="field">
+            <span>City</span>
+            <input value={profile.city} onChange={(event) => update("city", event.target.value)} autoComplete="address-level2" required />
+          </label>
+          <label className="field">
+            <span>Postal code</span>
+            <input value={profile.postalCode} onChange={(event) => update("postalCode", event.target.value)} autoComplete="postal-code" required />
+          </label>
+          <label className="field full-field">
+            <span>Country</span>
+            <select value={profile.country} onChange={(event) => update("country", event.target.value)} autoComplete="country">
+              <option value="PL">Poland</option>
+              <option value="DE">Germany</option>
+              <option value="GB">United Kingdom</option>
+              <option value="US">United States</option>
+            </select>
+          </label>
+          {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
+          <button className="primary-button full-field" type="submit" disabled={busy}>
+            {busy ? <SpinnerGap className="spin" /> : null}
+            Continue
+            {!busy ? <ArrowRight weight="bold" /> : null}
+          </button>
+        </form>
+      </section>
+      <BrandAside headline={<>Where should we&nbsp;send it?</>} sub="Save delivery details once. Boscart reuses them only to prepare your purchase." />
+    </main>
+  );
+}
+
+function PaymentOnboarding({
+  account,
+  busy,
+  error,
+  onBack,
+  onConnect,
+  onPreview,
+}: {
+  account: AccountSnapshot;
+  busy: boolean;
+  error: string;
+  onBack: () => void;
+  onConnect: () => void;
+  onPreview: () => void;
+}) {
+  return (
+    <main className="payment-shell">
+      <header className="payment-header"><Brand /><button className="quiet-button" onClick={onBack}><ArrowLeft />Back</button></header>
+      <section className="payment-content">
+        <span className="onboarding-count">2 of 2</span>
+        <h1>Add a payment method</h1>
+        <p>Stripe stores your card. Boscart receives only a token, card brand, and last four digits.</p>
+        <button className="payment-option selected" type="button" onClick={onConnect} disabled={busy || !account.capabilities.stripeSetup}>
+          <span className="payment-icon"><CreditCard weight="duotone" /></span>
+          <span><strong>Debit card</strong><small>Visa, Mastercard, or supported debit network</small></span>
+          <span className="radio-mark"><Check weight="bold" /></span>
+        </button>
+        <div className="payment-security">
+          <LockKey weight="duotone" />
+          <span><strong>Card details never touch Boscart.</strong> Stripe Checkout handles collection and required authentication.</span>
+        </div>
+        {!account.capabilities.stripeSetup && (
+          <div className="provider-warning" role="status">
+            <WarningCircle weight="fill" />
+            <span>
+              <strong>{account.capabilities.stripeMode === "live" ? "Live card setup is safety locked." : "Stripe is not configured."}</strong>{" "}
+              {account.capabilities.stripeMode === "live"
+                ? "Use a test key for the demo, or explicitly enable live setup after rotating the exposed key."
+                : "Add a rotated Stripe test key directly to the local environment file."}
+            </span>
+          </div>
+        )}
+        {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
+        <button className="primary-button payment-connect" type="button" onClick={onConnect} disabled={busy || !account.capabilities.stripeSetup}>
+          {busy ? <SpinnerGap className="spin" /> : <CreditCard weight="bold" />}
+          Connect debit card
+        </button>
+        <button className="text-link" type="button" onClick={onPreview}>Preview without payment</button>
+      </section>
+    </main>
+  );
+}
+
+function SearchComposer({
+  value,
+  onChange,
+  onSubmit,
+  recording,
+  transcribing,
+  onDictate,
+  compact = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  recording: boolean;
+  transcribing: boolean;
+  onDictate: () => void;
+  compact?: boolean;
+}) {
+  return (
+    <div className={`search-composer ${compact ? "compact" : ""}`}>
+      <textarea
+        aria-label={compact ? "Shopping command" : "Shopping request"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            onSubmit();
+          }
+        }}
+        rows={compact ? 1 : 2}
+        placeholder={compact ? "Ask about this item or say: buy this one" : "A quiet keyboard under 300 PLN, compact, available in Poland"}
+      />
+      <div className="composer-controls">
+        <DictationButton
+          active={recording}
+          disabled={transcribing}
+          onClick={onDictate}
+          label="Dictate request"
+        />
+        <button className="submit-action" type="button" onClick={onSubmit} disabled={!value.trim() || transcribing} aria-label="Submit">
+          {transcribing ? <SpinnerGap className="spin" /> : <ArrowUp weight="bold" />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function HomeView({
+  account,
+  query,
+  setQuery,
+  onSearch,
+  recording,
+  transcribing,
+  onDictate,
+  onAccount,
+}: {
+  account: AccountSnapshot;
+  query: string;
+  setQuery: (value: string) => void;
+  onSearch: () => void;
+  recording: boolean;
+  transcribing: boolean;
+  onDictate: () => void;
+  onAccount: () => void;
+}) {
+  return (
+    <main className="home-shell">
+      <header className="app-header">
+        <Brand />
+        <button className="account-button" onClick={onAccount} aria-label="Open account">
+          <span>{account.profile?.fullName?.split(" ").map((part) => part[0]).join("").slice(0, 2) || "P"}</span>
+          <User weight="bold" />
+        </button>
+      </header>
+      <section className="search-hero">
+        <div className="hero-mark"><Sparkle weight="fill" /></div>
+        <h1>Tell me what to buy for you</h1>
+        <p>Describe the product, budget, and what matters. Voice records your request only.</p>
+        <SearchComposer
+          value={query}
+          onChange={setQuery}
+          onSubmit={onSearch}
+          recording={recording}
+          transcribing={transcribing}
+          onDictate={onDictate}
+        />
+        <div className="source-row" aria-label="Search sources">
+          <span><GlobeHemisphereWest weight="duotone" />Whole-web search</span>
+          <span><Sparkle weight="duotone" />Multi-agent ranking</span>
+          <span><ShieldCheck weight="duotone" />Accuracy audit</span>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function SearchingView({ stage, query }: { stage: number; query: string }) {
+  const [subIndex, setSubIndex] = useState(0);
+  useEffect(() => {
+    setSubIndex(0);
+    const steps = loadingStages[stage]?.steps ?? [];
+    if (steps.length <= 1) return;
+    const id = window.setInterval(() => setSubIndex((current) => (current + 1) % steps.length), 950);
+    return () => window.clearInterval(id);
+  }, [stage]);
+
+  return (
+    <main className="searching-shell">
+      <header className="app-header"><Brand /><span className="secure-label"><ShieldCheck />Protected search</span></header>
+      <section className="searching-content">
+        <div className="search-orbit"><MagnifyingGlass weight="bold" /><span /></div>
+        <h1>Finding your best five</h1>
+        <p>{query}</p>
+        <div className="stage-list" aria-live="polite">
+          {loadingStages.map((item, index) => {
+            const state = index < stage ? "done" : index === stage ? "active" : "";
+            return (
+              <div className={`stage-item ${state}`} key={item.label}>
+                <span className="stage-status">{index < stage ? <Check weight="bold" /> : index === stage ? <SpinnerGap className="spin" /> : null}</span>
+                <div className="stage-body">
+                  <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
+                  {index === stage && <span className="stage-substep" key={subIndex}>{item.steps[subIndex]}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function OfferCard({ offer, active, setRef }: { offer: RankedOffer; active: boolean; setRef: (node: HTMLElement | null) => void }) {
+  return (
+    <article className={`result-card ${active ? "active" : ""}`} ref={setRef} data-offer-id={offer.offerId} aria-label={`${offer.title} from ${offer.seller.name}`}>
+      <div className="product-image-wrap">
+        <img
+          src={offer.imageUrl || "/product-placeholder.svg"}
+          alt={offer.title}
+          className="product-image"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(event) => {
+            const img = event.currentTarget;
+            if (img.src.endsWith("/product-placeholder.svg")) return;
+            img.src = "/product-placeholder.svg";
+          }}
+        />
+      </div>
+      <div className="product-copy">
+        <div className="product-source">
+          <span>{offer.source === "shopify_ucp" ? "Shopify" : offer.source === "google_shopping" ? "Google Shopping" : "Online store"}</span>
+          <span>{offer.matchScore}% match</span>
+        </div>
+        <h2>{offer.title}</h2>
+        <p className="match-reason">{offer.matchReason}</p>
+        {offer.accuracyVerdict && (
+          <div className={`accuracy-tag ${offer.accuracyVerdict}`}>
+            <ShieldCheck weight="fill" />
+            <span>
+              <strong>{offer.accuracyScore}% spec match</strong>
+              {offer.accuracyNote ? ` · ${offer.accuracyNote}` : ""}
+            </span>
+          </div>
+        )}
+        <div className="product-meta">
+          <div><span>Price</span><strong>{money(offer.price.amountMinor, offer.price.currency)}</strong></div>
+          <div><span>Seller</span><strong>{offer.seller.name}</strong></div>
+          <div><span>Delivery</span><strong>{offer.shippingEstimate}</strong></div>
+        </div>
+        <div className="product-footer">
+          <span>{active ? "Current choice" : "Swipe to focus"}</span>
+          {offer.rating > 0 ? <span>{offer.rating.toFixed(1)} rating</span> : <span>Live offer</span>}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ResultsView({
+  offers,
+  activeOffer,
+  intent,
+  sources,
+  command,
+  setCommand,
+  onCommand,
+  onNewSearch,
+  onAccount,
+  recording,
+  transcribing,
+  onDictate,
+  setOfferRef,
+  onPrevious,
+  onNext,
+  purchase,
+  paymentLabel,
+  confirmPurchase,
+  dismissPurchase,
+  chat,
+  asking,
+}: {
+  offers: RankedOffer[];
+  activeOffer: RankedOffer | null;
+  intent: ShoppingIntent | null;
+  sources: SearchSources | null;
+  command: string;
+  setCommand: (value: string) => void;
+  onCommand: () => void;
+  onNewSearch: () => void;
+  onAccount: () => void;
+  recording: boolean;
+  transcribing: boolean;
+  onDictate: () => void;
+  setOfferRef: (offerId: string, node: HTMLElement | null) => void;
+  onPrevious: () => void;
+  onNext: () => void;
+  purchase: PurchaseState;
+  paymentLabel?: string;
+  confirmPurchase: () => void;
+  dismissPurchase: () => void;
+  chat: ChatMessage[];
+  asking: boolean;
+}) {
+  return (
+    <main className="results-shell">
+      <header className="results-header">
+        <Brand />
+        <button className="new-search-button" onClick={onNewSearch}><MagnifyingGlass />New search</button>
+        <button className="account-button" onClick={onAccount} aria-label="Open account"><User weight="bold" /></button>
+      </header>
+      <section className="results-intro">
+        <div><h1>Five best matches</h1><p>{intent?.summary}</p></div>
+        <div className="source-summary">
+          <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers</span>
+          <span>Multi-agent ranked</span>
+          <span>Accuracy audited</span>
+        </div>
+      </section>
+      {offers.length > 0 ? (
+        <>
+          <section className="results-track" aria-label="Product offers">
+            {offers.map((offer) => (
+              <OfferCard
+                key={offer.offerId}
+                offer={offer}
+                active={offer.offerId === activeOffer?.offerId}
+                setRef={(node) => setOfferRef(offer.offerId, node)}
+              />
+            ))}
+          </section>
+          <div className="carousel-controls" aria-label="Offer navigation">
+            <button onClick={onPrevious} aria-label="Previous offer"><ArrowLeft weight="bold" /></button>
+            <span>{activeOffer ? `${activeOffer.rank} / ${offers.length}` : `1 / ${offers.length}`}</span>
+            <button onClick={onNext} aria-label="Next offer"><ArrowRight weight="bold" /></button>
+          </div>
+        </>
+      ) : (
+        <section className="empty-results"><ShoppingBagOpen weight="duotone" /><h2>No verified offers</h2><p>Try a broader product description or remove one constraint.</p><button className="primary-button" onClick={onNewSearch}>Try again</button></section>
+      )}
+      <div className="floating-command">
+        {(chat.length > 0 || asking) && (
+          <div className="chat-thread" aria-live="polite">
+            {chat.map((message) => (
+              <div key={message.id} className={`chat-bubble ${message.role}`}>
+                {message.role === "user" && message.offerTitle && <span className="chat-bubble-tag">{message.offerTitle}</span>}
+                <span>{message.text}</span>
+              </div>
+            ))}
+            {asking && (
+              <div className="chat-bubble assistant typing" aria-label="Assistant is typing">
+                <span /><span /><span />
+              </div>
+            )}
+          </div>
+        )}
+        {activeOffer && (
+          <div className="chat-context" aria-label={`Chatting about ${activeOffer.title}`}>
+            <span className="chat-context-thumb" key={activeOffer.offerId}>
+              <img
+                src={activeOffer.imageUrl || "/product-placeholder.svg"}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={(event) => {
+                  const img = event.currentTarget;
+                  if (!img.src.endsWith("/product-placeholder.svg")) img.src = "/product-placeholder.svg";
+                }}
+              />
+              <span className="chat-context-badge"><ChatCircleDots weight="fill" /></span>
+            </span>
+            <span className="chat-context-label">Asking about <strong>{activeOffer.title}</strong></span>
+          </div>
+        )}
+        <SearchComposer
+          compact
+          value={command}
+          onChange={setCommand}
+          onSubmit={onCommand}
+          recording={recording}
+          transcribing={transcribing}
+          onDictate={onDictate}
+        />
+      </div>
+      {purchase.kind !== "idle" && (
+        <div className="purchase-backdrop" role="presentation">
+          <section className={`purchase-sheet ${purchase.kind}`} role="dialog" aria-modal="true" aria-label="Purchase status">
+            {purchase.kind !== "working" && <button className="close-sheet" onClick={dismissPurchase} aria-label="Close"><X weight="bold" /></button>}
+            {purchase.kind === "confirm" && <>
+              <span className="purchase-confirm"><ShieldCheck weight="duotone" /></span>
+              <h2>Confirm this purchase</h2>
+              <p>{purchase.offer.title}</p>
+              <div className="purchase-contract">
+                <span><small>Seller</small><strong>{purchase.offer.seller.name}</strong></span>
+                <span><small>Item price</small><strong>{money(purchase.offer.price.amountMinor, purchase.offer.price.currency)}</strong></span>
+                <span><small>Quantity</small><strong>1</strong></span>
+                <span><small>Payment</small><strong>{paymentLabel ?? "No card connected"}</strong></span>
+              </div>
+              <small>Price, stock, and payment capability are refreshed after confirmation. No charge is created when delegated payment is unavailable.</small>
+              <div className="purchase-actions">
+                <button className="secondary-button" onClick={dismissPurchase}>Cancel</button>
+                <button className="primary-button" onClick={confirmPurchase}>Confirm autopay</button>
+              </div>
+            </>}
+            {purchase.kind === "working" && <><SpinnerGap className="purchase-spinner spin" /><h2>Securing this purchase</h2><p>{purchase.message}</p><div className="purchase-progress" aria-hidden="true"><span /></div></>}
+            {purchase.kind === "done" && <><span className="purchase-success"><Check weight="bold" /></span><h2>Order confirmed</h2>{purchase.title && <p>{purchase.title}</p>}<p className="purchase-reference">Reference: {purchase.reference}</p><small>{purchase.mode === "stripe_test" ? "Stripe test payment and test fulfillment" : purchase.mode === "demo_simulated" ? "Simulated demo order — no card charged, nothing shipped" : "Provider-confirmed order"}</small><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></>}
+            {purchase.kind === "blocked" && <><span className="purchase-blocked"><WarningCircle weight="fill" /></span><h2>Autopay unavailable</h2><p>{purchase.message}</p><small>No payment was created.</small></>}
+          </section>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function AccountSheet({ account, onClose, onEdit, onConnectPayment, onSignOut }: { account: AccountSnapshot; onClose: () => void; onEdit: () => void; onConnectPayment: () => void; onSignOut: () => void }) {
+  return (
+    <div className="account-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="account-sheet" role="dialog" aria-modal="true" aria-label="Account">
+        <header><h2>Your account</h2><button onClick={onClose} aria-label="Close account"><X weight="bold" /></button></header>
+        <div className="account-section"><User weight="duotone" /><div><strong>{account.profile?.fullName ?? "No profile"}</strong><span>{account.profile?.email}</span></div></div>
+        <div className="account-section"><MapPin weight="duotone" /><div><strong>{account.profile?.addressLine1 ?? "No address"}</strong><span>{account.profile ? `${account.profile.postalCode} ${account.profile.city}, ${account.profile.country}` : ""}</span></div></div>
+        <div className="account-section"><CreditCard weight="duotone" /><div><strong>{account.payment.connected ? `${account.payment.brand ?? "Card"} ending ${account.payment.last4 ?? ""}` : "No payment method"}</strong><span>{account.payment.connected ? `${account.payment.funding ?? "card"} via Stripe` : "Connect a card to enable payment flows"}</span></div></div>
+        <div className="account-capability"><ShieldCheck weight="fill" /><p>{account.capabilities.delegatedCheckout ? "Delegated checkout connected" : "Cross-merchant autopay needs Shop Pay or UCP delegation"}</p></div>
+        {!account.payment.connected && <button className="primary-button account-connect" onClick={onConnectPayment}>Connect debit card</button>}
+        <button className="secondary-button" onClick={onEdit}>Edit details</button>
+        <button className="text-link account-signout" onClick={onSignOut}><SignOut weight="bold" />Sign out</button>
+      </section>
+    </div>
+  );
 }
 
 export default function Home() {
-  const [offers, setOffers] = useState<Offer[]>([]);
-  const [selected, setSelected] = useState<Offer | null>(null);
-  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
-  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
-  const [audit, setAudit] = useState<AuditEvent[]>([
-    { time: "—", title: "Session ready", detail: "No purchase authorized", tone: "active" },
-  ]);
-  const [query, setQuery] = useState("wireless mouse under 80 PLN");
-  const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<CatalogMode>("demo");
-  const [warning, setWarning] = useState("");
+  const [view, setView] = useState<View>("boot");
+  const [account, setAccount] = useState<AccountSnapshot | null>(null);
+  const [query, setQuery] = useState("");
+  const [command, setCommand] = useState("");
+  const [offers, setOffers] = useState<RankedOffer[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [intent, setIntent] = useState<ShoppingIntent | null>(null);
+  const [sources, setSources] = useState<SearchSources | null>(null);
+  const [stage, setStage] = useState(0);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [searching, setSearching] = useState(true);
-  const [purchaseBusy, setPurchaseBusy] = useState(false);
-  const [approval, setApproval] = useState<PurchaseApproval | null>(null);
-  const [approvalSeconds, setApprovalSeconds] = useState(0);
-  const [quantity, setQuantity] = useState(1);
-  const [voiceState, setVoiceState] = useState<"idle" | "connecting" | "live" | "error">("idle");
-  const [voiceNote, setVoiceNote] = useState("");
-  const [settings, setSettings] = useState<AccountSettings>(defaultAccountSettings);
-  const [settingsDraft, setSettingsDraft] = useState<AccountSettings>(defaultAccountSettings);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [recordingTarget, setRecordingTarget] = useState<"query" | "command" | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [purchase, setPurchase] = useState<PurchaseState>({ kind: "idle" });
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [asking, setAsking] = useState(false);
 
-  const peerRef = useRef<RTCPeerConnection | null>(null);
-  const channelRef = useRef<RTCDataChannel | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const offersRef = useRef<Offer[]>([]);
-  const approvalRef = useRef<PurchaseApproval | null>(null);
-  const settingsRef = useRef<AccountSettings>(defaultAccountSettings);
+  const chunksRef = useRef<Blob[]>([]);
+  const stageTimersRef = useRef<number[]>([]);
+  const offerNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+
+  const activeOffer = offers.find((offer) => offer.offerId === activeId) ?? offers[0] ?? null;
+
+  const loadAccount = useCallback(async () => {
+    const data = await jsonRequest<{ account: AccountSnapshot | null }>("/api/account");
+    setAccount(data.account);
+    return data.account;
+  }, []);
+
+  const routeFor = useCallback((next: AccountSnapshot | null): View => {
+    if (!next) return "auth";
+    const preview = window.sessionStorage.getItem("parcel-preview") === "true";
+    if (!next.profile) return "details";
+    if (!next.payment.connected && !preview) return "payment";
+    return "home";
+  }, []);
 
   useEffect(() => {
-    offersRef.current = offers;
-  }, [offers]);
-
-  useEffect(() => {
-    approvalRef.current = approval;
-  }, [approval]);
-
-  useEffect(() => {
-    settingsRef.current = settings;
-  }, [settings]);
-
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(accountStorageKey);
-      if (stored) {
-        const parsed = JSON.parse(stored) as Partial<AccountSettings>;
-        const next: AccountSettings = {
-          ...defaultAccountSettings,
-          ...parsed,
-          buyer: { ...defaultAccountSettings.buyer, ...parsed.buyer },
-        };
-        setSettings(next);
-        setSettingsDraft(next);
+    void (async () => {
+      try {
+        const next = await loadAccount();
+        const params = new URLSearchParams(window.location.search);
+        const paymentStatus = params.get("payment");
+        if (paymentStatus) window.history.replaceState({}, "", window.location.pathname);
+        setView(routeFor(next));
+        if (paymentStatus === "failed") setError("Stripe could not verify that card. Try again.");
+        if (paymentStatus === "cancelled") setError("Card setup was cancelled.");
+      } catch (caught) {
+        setError(errorMessage(caught));
+        setView("auth");
       }
+    })();
+  }, [loadAccount, routeFor]);
+
+  const authenticate = async (mode: "login" | "signup", email: string, password: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await jsonRequest<{ account: AccountSnapshot }>(`/api/auth/${mode}`, { email, password });
+      setAccount(data.account);
+      setView(routeFor(data.account));
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    setAccountOpen(false);
+    try {
+      await jsonRequest("/api/auth/logout", {});
     } catch {
-      setWarning("Saved account settings could not be read on this device.");
-    } finally {
-      setSettingsLoaded(true);
+      // Ignore: clear local state regardless.
     }
-  }, []);
-
-  const addAudit = useCallback((title: string, detail: string, tone: AuditEvent["tone"] = "done") => {
-    setAudit((current) => [{ time: timeNow(), title, detail, tone }, ...current].slice(0, 5));
-  }, []);
-
-  const clearApproval = useCallback(() => {
-    approvalRef.current = null;
-    setApproval(null);
-  }, []);
-
-  const runSearch = useCallback(async (searchQuery: string, fromUser = false) => {
-    const normalized = searchQuery.trim() || "wireless mouse";
-    setSearching(true);
+    window.sessionStorage.removeItem("parcel-preview");
+    setAccount(null);
+    setOffers([]);
+    setChat([]);
+    setQuery("");
+    setCommand("");
     setError("");
-    setWarning("");
-    setQuery(normalized);
-    if (fromUser) {
-      setMessages((current) => [
-        ...current,
-        { id: crypto.randomUUID(), role: "user", text: normalized },
-      ]);
-    }
+    setView("auth");
+  };
 
+  useEffect(() => () => {
+    stageTimersRef.current.forEach(window.clearTimeout);
+    recorderRef.current?.state === "recording" && recorderRef.current.stop();
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  useEffect(() => {
+    if (view !== "results" || offers.length === 0) return;
+    const root = document.querySelector<HTMLElement>(".results-track");
+    if (!root) return;
+    const mobile = window.matchMedia("(max-width: 720px)").matches;
+    const observer = new IntersectionObserver((entries) => {
+      const centered = entries.find((entry) => entry.isIntersecting);
+      const id = centered?.target.getAttribute("data-offer-id");
+      if (id) setActiveId(id);
+    }, {
+      root,
+      rootMargin: mobile ? "-47% 0px -47% 0px" : "0px -47% 0px -47%",
+      threshold: 0,
+    });
+    offerNodesRef.current.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [offers, view]);
+
+  const saveProfile = async (profile: BuyerProfile) => {
+    setBusy(true);
+    setError("");
     try {
-      const data = await postJson<{
-        offers: Offer[];
-        mode: CatalogMode;
+      const data = await jsonRequest<{ account: AccountSnapshot }>("/api/account", { profile });
+      setAccount(data.account);
+      setView(data.account.payment.connected ? "home" : "payment");
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const connectPayment = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await jsonRequest<{ url: string }>("/api/payment/setup", {});
+      window.location.assign(data.url);
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setBusy(false);
+    }
+  };
+
+  const previewApp = () => {
+    window.sessionStorage.setItem("parcel-preview", "true");
+    setView("home");
+  };
+
+  const clearStageTimers = () => {
+    stageTimersRef.current.forEach(window.clearTimeout);
+    stageTimersRef.current = [];
+  };
+
+  const runSearch = async (requestedQuery: string) => {
+    const text = requestedQuery.trim();
+    if (!text) return;
+    setError("");
+    setChat([]);
+    setView("searching");
+    setStage(0);
+    clearStageTimers();
+    stageTimersRef.current = [
+      window.setTimeout(() => setStage(1), 900),
+      window.setTimeout(() => setStage(2), 9000),
+      window.setTimeout(() => setStage(3), 13500),
+    ];
+    try {
+      const data = await jsonRequest<{
+        offers: RankedOffer[];
+        intent: ShoppingIntent;
+        sources: SearchSources;
         warning?: string;
-      }>("/api/products/search", { query: normalized, country: "PL" });
-      const nextOffers = Array.isArray(data.offers) ? data.offers : [];
-      setOffers(nextOffers);
-      offersRef.current = nextOffers;
-      setMode(data.mode ?? "demo");
-      setWarning(data.warning ?? "");
-      setSelected(null);
-      setSelectedOptions({});
-      clearApproval();
-      setQuantity(1);
-      addAudit("Search completed", `${nextOffers.length} live candidates normalized`, "done");
-      if (fromUser) {
-        setMessages((current) => [
-          ...current,
-          {
-            id: crypto.randomUUID(),
-            role: "agent",
-            text: nextOffers.length > 0
-              ? `I found ${nextOffers.length} matches. Select one and I’ll refresh its exact merchant variant before approval.`
-              : "No matching live offers found. Try broader wording or a higher budget.",
-          },
-        ]);
-      }
-      return nextOffers;
+      }>("/api/discovery/search", { query: text, country: account?.profile?.country ?? "PL" });
+      clearStageTimers();
+      setStage(3);
+      setOffers(data.offers);
+      setIntent(data.intent);
+      setSources(data.sources);
+      setActiveId(data.offers[0]?.offerId ?? "");
+      setCommand("");
+      setView("results");
+      if (data.warning) setError(data.warning);
     } catch (caught) {
-      const detail = messageText(caught);
-      setError(detail);
-      addAudit("Search failed", detail, "warn");
-      if (fromUser) {
-        setMessages((current) => [
-          ...current,
-          { id: crypto.randomUUID(), role: "agent", text: `Catalog error: ${detail}` },
-        ]);
-      }
-      return null;
-    } finally {
-      setSearching(false);
+      clearStageTimers();
+      setError(errorMessage(caught));
+      setOffers([]);
+      setIntent({ searchQuery: text, summary: text, maxPriceMinor: null, currency: "PLN", priorities: [] });
+      setSources(null);
+      setView("results");
     }
-  }, [addAudit, clearApproval]);
-
-  useEffect(() => {
-    void runSearch("wireless mouse under 80 PLN");
-  }, [runSearch]);
-
-  const chooseOffer = useCallback((offer: Offer) => {
-    setSelected(offer);
-    setSelectedOptions(defaultSelections(offer));
-    clearApproval();
-    setQuantity(1);
-    setError("");
-    addAudit("Offer selected", `${offer.title} · ${offer.seller.name}`, "active");
-    setMessages((current) => [
-      ...current,
-      {
-        id: crypto.randomUUID(),
-        role: "agent",
-        text: `${offer.title} is pinned. Review its options, then refresh merchant data before approval.`,
-      },
-    ]);
-  }, [addAudit, clearApproval]);
-
-  const changeOption = (name: string, label: string) => {
-    setSelectedOptions((current) => ({ ...current, [name]: label }));
-    clearApproval();
-    setError("");
-    addAudit("Variant changed", `${name}: ${label} · totals must refresh`, "active");
   };
 
-  const changeQuantity = (next: number) => {
-    setQuantity(Math.max(1, Math.min(5, next)));
-    clearApproval();
-  };
-
-  const preparePurchase = async () => {
-    if (!selected) return;
-    setPurchaseBusy(true);
+  const finishRecording = async (target: "query" | "command", blob: Blob) => {
+    setTranscribing(true);
     setError("");
     try {
-      const data = await postJson<{ approval: PurchaseApproval }>("/api/purchase/prepare", {
-        productId: selected.productId,
-        variantId: selected.variantId,
-        selected: selectedOptionList(selected, selectedOptions),
-        quantity,
-        country: "PL",
-      });
-      setApproval(data.approval);
-      approvalRef.current = data.approval;
-      setSelected(data.approval.offer);
-      setSelectedOptions(defaultSelections(data.approval.offer));
-      addAudit(
-        "Merchant data refreshed",
-        `${money(data.approval.totalMinor, data.approval.currency)} ${data.approval.totalKind}`,
-        "done",
-      );
-      addAudit("Approval ready", "Waiting for button or exact conversational confirmation", "active");
+      const form = new FormData();
+      form.append("audio", new File([blob], "dictation.webm", { type: blob.type || "audio/webm" }));
+      const response = await fetch("/api/transcribe", { method: "POST", body: form });
+      const data = (await response.json().catch(() => ({}))) as { text?: string; error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Could not transcribe recording");
+      if (target === "query") setQuery(data.text ?? "");
+      else setCommand(data.text ?? "");
     } catch (caught) {
-      const detail = messageText(caught);
-      setError(detail);
-      addAudit("Approval blocked", detail, "warn");
+      setError(errorMessage(caught));
     } finally {
-      setPurchaseBusy(false);
+      setTranscribing(false);
     }
   };
 
-  const approvePurchase = useCallback(async (source: "button" | "text" | "voice" = "button") => {
-    const pending = approvalRef.current;
-    if (!pending || pending.status !== "awaiting_approval") {
-      throw new Error("No exact purchase contract is awaiting confirmation.");
-    }
-    setPurchaseBusy(true);
-    setError("");
-    try {
-      const data = await postJson<{ approval: PurchaseApproval }>("/api/purchase/approve", {
-        approvalId: pending.approvalId,
-      });
-      setApproval(data.approval);
-      approvalRef.current = data.approval;
-      addAudit("User approved", `${source} confirmation · exact one-use authorization`, "done");
-      setMessages((current) => [
-        ...current,
-        {
-          id: crypto.randomUUID(),
-          role: "agent",
-          text: settingsRef.current.automaticCheckoutWhenSupported
-            ? "Confirmed. This merchant still requires secure checkout handoff because delegated wallet payment is not connected. No payment has been made yet."
-            : "Confirmed. Secure merchant checkout can now open once. No payment has been made yet.",
-        },
-      ]);
-      return data.approval;
-    } catch (caught) {
-      const detail = messageText(caught);
-      setError(detail);
-      addAudit("Approval failed", detail, "warn");
-      throw caught;
-    } finally {
-      setPurchaseBusy(false);
-    }
-  }, [addAudit]);
-
-  const openCheckout = async () => {
-    if (!approval) return;
-    const popup = window.open("about:blank", "parcel-secure-checkout");
-    if (popup) popup.opener = null;
-    setPurchaseBusy(true);
-    setError("");
-    try {
-      const data = await postJson<{ approval: PurchaseApproval; checkoutUrl: string }>(
-        "/api/purchase/execute",
-        { approvalId: approval.approvalId },
-      );
-      setApproval(data.approval);
-      approvalRef.current = data.approval;
-      addAudit("Checkout opened", "One-use approval consumed; merchant review required", "active");
-      if (popup) {
-        popup.location.replace(data.checkoutUrl);
-      } else {
-        throw new Error("Popup blocked. Allow popups, prepare a new approval, and retry.");
-      }
-    } catch (caught) {
-      popup?.close();
-      const detail = messageText(caught);
-      setError(detail);
-      addAudit("Checkout blocked", detail, "warn");
-    } finally {
-      setPurchaseBusy(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!approval || !["awaiting_approval", "approved"].includes(approval.status)) {
-      setApprovalSeconds(0);
+  const toggleDictation = async (target: "query" | "command") => {
+    if (recordingTarget) {
+      recorderRef.current?.stop();
       return;
     }
-    const tick = () => {
-      const remaining = Math.max(0, Math.ceil((new Date(approval.expiresAt).getTime() - Date.now()) / 1000));
-      setApprovalSeconds(remaining);
-      if (remaining === 0) {
-        setApproval((current) => {
-          const expired = current ? { ...current, status: "expired" as const } : current;
-          approvalRef.current = expired;
-          return expired;
-        });
-        setError("Approval expired. Refresh merchant data before approving again.");
-      }
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [approval?.approvalId, approval?.expiresAt, approval?.status]);
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      streamRef.current = stream;
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+        streamRef.current = null;
+        setRecordingTarget(null);
+        void finishRecording(target, blob);
+      };
+      recorder.start();
+      setRecordingTarget(target);
+    } catch (caught) {
+      setError(errorMessage(caught));
+    }
+  };
 
-  const submitDraft = () => {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    if (isExactPurchaseConfirmation(text)) {
-      setMessages((current) => [
-        ...current,
-        { id: crypto.randomUUID(), role: "user", text },
-      ]);
-      if (!settings.allowConversationalApproval) {
-        setMessages((current) => [
-          ...current,
-          { id: crypto.randomUUID(), role: "agent", text: "Text and voice confirmation are disabled in account settings." },
-        ]);
+  const moveOffer = (direction: -1 | 1) => {
+    if (!activeOffer) return;
+    const index = offers.findIndex((offer) => offer.offerId === activeOffer.offerId);
+    const next = offers[Math.max(0, Math.min(offers.length - 1, index + direction))];
+    const node = next ? offerNodesRef.current.get(next.offerId) : null;
+    node?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    if (next) setActiveId(next.offerId);
+  };
+
+  const executeCommand = async () => {
+    const text = command.trim();
+    if (!text || !activeOffer) return;
+    const normalized = text.toLowerCase();
+    if (normalized === "next" || normalized === "show next" || normalized === "next one") {
+      moveOffer(1);
+      setCommand("");
+      return;
+    }
+    if (normalized === "previous" || normalized === "show previous" || normalized === "previous one") {
+      moveOffer(-1);
+      setCommand("");
+      return;
+    }
+    if (!isPurchaseCommand(text)) {
+      const searchPrefix = /^(search|find|look up|browse)\b[:\s]*/i;
+      if (searchPrefix.test(text)) {
+        const cleaned = text.replace(searchPrefix, "").replace(/^(for|me)\b\s*/i, "").trim() || text;
+        setQuery(cleaned);
+        await runSearch(cleaned);
         return;
       }
-      void approvePurchase("text").catch(() => undefined);
+      await askAboutOffer(text);
       return;
     }
-    void runSearch(text, true);
+
+    setPurchase({ kind: "confirm", offer: activeOffer, command: text });
+    setCommand("");
   };
 
-  const openSettings = () => {
-    setSettingsDraft(settings);
-    setSettingsOpen(true);
-  };
-
-  const saveSettings = () => {
-    const next: AccountSettings = {
-      ...settingsDraft,
-      buyer: Object.fromEntries(
-        Object.entries(settingsDraft.buyer).map(([key, value]) => [key, value.trim()]),
-      ) as AccountSettings["buyer"],
-    };
-    window.localStorage.setItem(accountStorageKey, JSON.stringify(next));
-    setSettings(next);
-    settingsRef.current = next;
-    setSettingsOpen(false);
-    addAudit("Account settings saved", profileComplete(next) ? "Buyer profile ready on this device" : "Partial buyer profile saved", "done");
-  };
-
-  const stopVoiceResources = useCallback(() => {
-    channelRef.current?.close();
-    peerRef.current?.close();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    if (audioRef.current) audioRef.current.srcObject = null;
-    channelRef.current = null;
-    peerRef.current = null;
-    streamRef.current = null;
-    audioRef.current = null;
-  }, []);
-
-  const disconnectVoice = useCallback(() => {
-    stopVoiceResources();
-    setVoiceState("idle");
-    setVoiceNote("");
-  }, [stopVoiceResources]);
-
-  useEffect(() => () => stopVoiceResources(), [stopVoiceResources]);
-
-  const handleRealtimeFunction = useCallback(async (
-    call: RealtimeFunctionCall,
-    channel: RTCDataChannel,
-  ) => {
-    if (!call.call_id || !call.name) return;
-    let output: unknown;
+  const askAboutOffer = async (question: string) => {
+    if (!activeOffer) return;
+    setCommand("");
+    setChat((prev) => [...prev, { id: crypto.randomUUID(), role: "user", text: question, offerTitle: activeOffer.title }]);
+    setAsking(true);
     try {
-      const args = JSON.parse(call.arguments ?? "{}") as { query?: string; position?: number };
-      if (call.name === "search_products") {
-        const nextOffers = await runSearch(args.query ?? "wireless mouse", false);
-        if (!nextOffers) throw new Error("Catalog search failed");
-        output = {
-          offers: nextOffers.slice(0, 6).map((offer, index) => ({
-            position: index + 1,
-            title: offer.title,
-            seller: offer.seller.name,
-            price: money(offer.price.amountMinor, offer.price.currency),
-            availability: offer.availability,
-          })),
-        };
-      } else if (call.name === "select_offer") {
-        const position = Number(args.position);
-        const offer = offersRef.current[position - 1];
-        if (!offer) throw new Error("Offer position is not available");
-        chooseOffer(offer);
-        output = {
-          selected: offer.title,
-          seller: offer.seller.name,
-          options: offer.options,
-          next_step: "Ask buyer to review options and click Refresh & prepare approval.",
-        };
-      } else if (call.name === "confirm_purchase") {
-        if (!settingsRef.current.allowConversationalApproval) {
-          throw new Error("Voice confirmation is disabled in account settings");
-        }
-        const confirmed = await approvePurchase("voice");
-        output = {
-          confirmed: true,
-          approval_id: confirmed.approvalId,
-          payment_completed: false,
-          next_step: "Explain that secure merchant handoff is still required because delegated wallet payment is not connected.",
-        };
-      } else {
-        throw new Error("Unknown tool");
-      }
+      const data = await jsonRequest<{ answer: string }>("/api/products/ask", { question, offer: activeOffer });
+      setChat((prev) => [...prev, { id: crypto.randomUUID(), role: "assistant", text: data.answer }]);
     } catch (caught) {
-      output = { error: messageText(caught) };
+      setChat((prev) => [...prev, { id: crypto.randomUUID(), role: "assistant", text: errorMessage(caught) }]);
+    } finally {
+      setAsking(false);
     }
+  };
 
-    if (channel.readyState !== "open") return;
-    channel.send(JSON.stringify({
-      type: "conversation.item.create",
-      item: {
-        type: "function_call_output",
-        call_id: call.call_id,
-        output: JSON.stringify(output),
-      },
-    }));
-    channel.send(JSON.stringify({ type: "response.create" }));
-  }, [approvePurchase, chooseOffer, runSearch]);
-
-  const connectVoice = async () => {
-    if (voiceState === "live" || voiceState === "connecting") {
-      disconnectVoice();
-      return;
-    }
-    setVoiceState("connecting");
-    setVoiceNote("Requesting microphone…");
-    setError("");
-
+  const confirmPurchase = async () => {
+    if (purchase.kind !== "confirm") return;
+    const { offer, command: approvedCommand } = purchase;
+    // Stage the working animation so the checkout visibly progresses before the
+    // confirmation lands, even when the (demo) backend resolves instantly.
+    const steps = [
+      "Refreshing price, stock, and delivery",
+      "Authorizing your card with Stripe",
+      "Placing your order with the merchant",
+      "Confirming fulfillment",
+    ];
+    const stepDelay = 850;
+    setPurchase({ kind: "working", message: steps[0] });
+    const timers = steps.slice(1).map((message, index) =>
+      window.setTimeout(() => {
+        setPurchase((prev) => (prev.kind === "working" ? { kind: "working", message } : prev));
+      }, (index + 1) * stepDelay),
+    );
+    const minAnimation = new Promise<void>((resolve) => window.setTimeout(resolve, steps.length * stepDelay));
     try {
-      const tokenData = await postJson<{ value: string; model: string }>("/api/realtime-token");
-      const peer = new RTCPeerConnection();
-      const audio = new Audio();
-      audio.autoplay = true;
-      audioRef.current = audio;
-      peer.ontrack = (event) => {
-        audio.srcObject = event.streams[0];
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      stream.getTracks().forEach((track) => peer.addTrack(track, stream));
-
-      const channel = peer.createDataChannel("oai-events");
-      channelRef.current = channel;
-      peerRef.current = peer;
-      channel.onopen = () => {
-        setVoiceState("live");
-        setVoiceNote("Listening — speak naturally");
-        addAudit("Voice connected", "Realtime session and shopping tools active", "done");
-      };
-      channel.onmessage = (event) => {
-        let message: RealtimeEvent;
-        try {
-          message = JSON.parse(event.data) as RealtimeEvent;
-        } catch {
-          return;
-        }
-        if (message.type === "conversation.item.input_audio_transcription.completed" && message.transcript) {
-          setMessages((current) => [
-            ...current,
-            { id: crypto.randomUUID(), role: "user", text: message.transcript! },
-          ]);
-        }
-        if (message.type === "response.output_audio_transcript.done" && message.transcript) {
-          setMessages((current) => [
-            ...current,
-            { id: crypto.randomUUID(), role: "agent", text: message.transcript! },
-          ]);
-        }
-        if (message.type === "response.done") {
-          for (const call of message.response?.output ?? []) {
-            if (call.type === "function_call") void handleRealtimeFunction(call, channel);
-          }
-        }
-        if (message.type === "error") {
-          setVoiceState("error");
-          setVoiceNote(message.error?.message ?? "Realtime session error");
-        }
-      };
-      peer.onconnectionstatechange = () => {
-        if (peer.connectionState === "failed") {
-          stopVoiceResources();
-          setVoiceState("error");
-          setVoiceNote("Voice connection failed");
-        }
-      };
-
-      const offer = await peer.createOffer();
-      await peer.setLocalDescription(offer);
-      const sdpResponse = await fetch("https://api.openai.com/v1/realtime/calls", {
-        method: "POST",
-        body: offer.sdp,
-        headers: {
-          Authorization: `Bearer ${tokenData.value}`,
-          "Content-Type": "application/sdp",
-        },
+      const request = jsonRequest<{ status: string; mode: string; orderReference: string }>("/api/purchase/autonomous", {
+        productId: offer.productId,
+        variantId: offer.variantId,
+        source: offer.source,
+        selected: offer.selectedOptions,
+        quantity: 1,
+        country: account?.profile?.country ?? "PL",
+        command: approvedCommand,
       });
-      if (!sdpResponse.ok) throw new Error("Could not connect to Realtime session");
-      await peer.setRemoteDescription({ type: "answer", sdp: await sdpResponse.text() });
+      // On success, hold for the full animation; on failure, reject early.
+      const [result] = await Promise.all([request, minAnimation]);
+      timers.forEach(window.clearTimeout);
+      setPurchase({ kind: "done", reference: result.orderReference, mode: result.mode, title: offer.title });
     } catch (caught) {
-      stopVoiceResources();
-      setVoiceState("error");
-      setVoiceNote(messageText(caught));
-      addAudit("Voice unavailable", messageText(caught), "warn");
+      timers.forEach(window.clearTimeout);
+      const withCode = caught as Error & { code?: string };
+      setPurchase({ kind: "blocked", message: errorMessage(caught), code: withCode.code });
     }
   };
 
-  const itemTotal = selected ? selected.price.amountMinor * quantity : 0;
-  const shippingTotal = selected?.shippingMinor === null || !selected
-    ? null
-    : selected.shippingMinor * quantity;
-  const displayedTotal = itemTotal + (shippingTotal ?? 0);
-  const expiryLabel = `${String(Math.floor(approvalSeconds / 60)).padStart(2, "0")}:${String(approvalSeconds % 60).padStart(2, "0")}`;
+  const setOfferRef = (offerId: string, node: HTMLElement | null) => {
+    if (node) offerNodesRef.current.set(offerId, node);
+    else offerNodesRef.current.delete(offerId);
+  };
+
+  if (view === "boot") {
+    return <main className="boot-screen"><Brand /><SpinnerGap className="spin" /><span>Preparing your account</span></main>;
+  }
+
+  if (view === "auth" || !account) {
+    return <AuthView busy={busy} error={error} onSubmit={(mode, email, password) => void authenticate(mode, email, password)} />;
+  }
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div className="brand-lockup"><span className="brand-mark">P</span><span>parcel</span><span className="brand-sub">agentic shopping</span></div>
-        <div className="topbar-right"><span className="status-dot" /><span>Protected flow</span><span className="topbar-divider" /><button className="settings-trigger" onClick={openSettings}>Account settings</button><span className="session-pill">SESSION 01 / {mode === "live" ? "LIVE" : "DEMO"}</span></div>
-      </header>
-
-      <section className="hero-strip">
-        <div><p className="eyebrow">The purchase protocol</p><h1>Buy with intent.<br /><em>Keep control.</em></h1></div>
-        <div className="hero-copy"><p>Parcel turns a spoken or typed request into a live, reviewable purchase — with a refreshed merchant offer and a human click before checkout opens.</p><div className="hero-meta"><span>01 / Discover</span><span>02 / Compare</span><span>03 / Approve</span></div></div>
-      </section>
-
-      <section className="workspace-grid">
-        <aside className="panel conversation-panel">
-          <div className="panel-head"><div><span className="panel-index">01</span><h2>Conversation</h2></div><span className={`mode-chip ${mode === "live" ? "live" : ""}`}><i />{mode === "live" ? "LIVE CATALOG" : mode === "demo_fallback" ? "DEMO FALLBACK" : "DEMO CATALOG"}</span></div>
-          <div className="assistant-line"><div className="assistant-avatar">P</div><div><strong>Parcel concierge</strong><span>{voiceState === "live" ? "Listening now" : "Ready when you are"}</span></div></div>
-          <div className="messages" aria-live="polite">
-            {messages.map((message) => <div className={`message ${message.role}`} key={message.id}><span className="message-role">{message.role === "agent" ? "P /" : "YOU /"}</span><p>{message.text}</p></div>)}
-            {searching && <div className="typing"><span /><span /><span /> searching catalog</div>}
-          </div>
-          <div className="composer-wrap">
-            <textarea aria-label="Shopping request" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitDraft(); } }} placeholder="Try: find a carry-on under 500 PLN" rows={2} />
-            <div className="composer-actions"><button className={`voice-button ${voiceState === "live" ? "recording" : ""}`} onClick={() => void connectVoice()} aria-label={voiceState === "live" ? "Stop voice" : "Start voice"}><Icon>{voiceState === "live" ? "■" : "⌁"}</Icon>{voiceState === "connecting" ? "Connecting…" : voiceState === "live" ? "Stop voice" : "Speak"}</button><button className="send-button" onClick={submitDraft} aria-label="Send request" disabled={searching}><Icon>↗</Icon></button></div>
-            {voiceNote && <div className={`voice-note ${voiceState === "error" ? "error" : ""}`}>{voiceNote}</div>}
-          </div>
-        </aside>
-
-        <section className="panel offers-panel" aria-busy={searching}>
-          <div className="panel-head offers-head"><div><span className="panel-index">02</span><h2>Live offers</h2></div><span className="result-count">{offers.length.toString().padStart(2, "0")} MATCHES</span></div>
-          <div className="query-row"><span className="query-prefix">SEARCH /</span><span className="query-text">{query}</span><button className="refresh-button" onClick={() => void runSearch(query)} aria-label="Refresh search" disabled={searching}><Icon>↻</Icon></button></div>
-          <div className="filters"><span className="filter active">Live inventory</span><span className="filter">Merchant prices</span><span className="filter">Ships to Poland</span></div>
-          {(error || warning) && <div className={`notice ${error ? "error" : "warning"}`} role="status">{error || warning}</div>}
-          <div className="offer-list">
-            {searching && offers.length === 0 ? Array.from({ length: 3 }).map((_, index) => <div className="offer-skeleton" key={index}><div /><span /><span /></div>) : offers.map((offer, index) => {
-              const isSelected = offer.offerId === selected?.offerId;
-              return <article className={`offer-card ${isSelected ? "selected" : ""}`} key={offer.offerId} onClick={() => chooseOffer(offer)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") chooseOffer(offer); }} role="button" tabIndex={0} aria-label={`Select ${offer.title}`}>
-                <div className="offer-image-wrap"><img src={offer.imageUrl} alt={offer.title} className="offer-image" /><span className="offer-number">{String(index + 1).padStart(2, "0")}</span>{isSelected && <span className="selected-badge">SELECTED</span>}</div>
-                <div className="offer-content"><div className="offer-title-row"><h3>{offer.title}</h3><span className="offer-price">{money(offer.price.amountMinor, offer.price.currency)}</span></div><p>{offer.description || "Merchant description unavailable."}</p><div className="offer-meta"><span className="seller-name">{offer.seller.name}</span>{offer.rating > 0 && <span className="rating">★ {offer.rating.toFixed(1)} <small>({offer.reviewCount})</small></span>}<span className="shipping">{offer.shippingEstimate}</span></div><div className="offer-footer"><span className={`checkout-label ${offer.checkoutMode === "agentic_ready" ? "ready" : "external"}`}><i />{offer.checkoutMode === "agentic_ready" ? "Checkout-ready" : "Merchant handoff"}</span><button className="select-button" onClick={(event) => { event.stopPropagation(); chooseOffer(offer); }}>{isSelected ? "Pinned" : "Select"}<Icon>↗</Icon></button></div></div>
-              </article>;
-            })}
-            {!searching && offers.length === 0 && <div className="empty-review"><h3>No offers found</h3><p>Try fewer constraints or a broader product phrase.</p></div>}
-          </div>
-        </section>
-
-        <aside className="panel review-panel">
-          <div className="panel-head"><div><span className="panel-index">03</span><h2>Review</h2></div><span className="lock-label"><Icon>⌑</Icon> human approval</span></div>
-          {selected ? <>
-            <div className="selected-product"><img src={selected.imageUrl} alt={selected.title} /><div><span className="selected-kicker">PINNED OFFER</span><h3>{selected.title}</h3><p>{selected.seller.name}</p></div></div>
-            {selected.options.length > 0 ? selected.options.map((option) => <div className="option-block" key={option.name}><label htmlFor={`variant-${option.name}`}>{option.name}</label><select id={`variant-${option.name}`} value={selectedOptions[option.name] ?? option.values[0] ?? ""} onChange={(event) => changeOption(option.name, event.target.value)}>{option.values.map((value) => <option key={value}>{value}</option>)}</select></div>) : <div className="option-block"><label>Variant</label><div className="verified-variant">Verified merchant variant at refresh</div></div>}
-            <div className="quantity-row"><span>Quantity</span><div className="quantity-control"><button onClick={() => changeQuantity(quantity - 1)} aria-label="Decrease quantity">−</button><strong>{quantity}</strong><button onClick={() => changeQuantity(quantity + 1)} aria-label="Increase quantity">+</button></div></div>
-            <div className="price-breakdown"><div><span>Item price</span><strong>{money(itemTotal, selected.price.currency)}</strong></div><div><span>Shipping</span><strong>{shippingTotal === null ? "Calculated at checkout" : shippingTotal === 0 ? "Free" : money(shippingTotal, selected.price.currency)}</strong></div><div className="total-row"><span>{shippingTotal === null ? "Verified subtotal" : "Maximum total"}</span><strong>{money(displayedTotal, selected.price.currency)}</strong></div></div>
-            {!approval && <button className="primary-cta" onClick={() => void preparePurchase()} disabled={purchaseBusy || selected.availability !== "in_stock"}>{purchaseBusy ? "Refreshing merchant data…" : "Refresh & prepare approval"} <Icon>↗</Icon></button>}
-            {approval?.status === "awaiting_approval" && <div className="approval-card"><span className="approval-kicker">EXACT PURCHASE CONTRACT</span><p>Approve <strong>{approval.offer.title}</strong> from <strong>{approval.offer.seller.name}</strong> for a {approval.totalKind === "maximum" ? "maximum total" : "verified subtotal"} of <strong>{money(approval.totalMinor, approval.currency)}</strong>.</p>{approval.totalKind === "subtotal" && <p>Shipping and tax remain unknown. Review final total on merchant checkout before paying.</p>}<small>Expires in {expiryLabel} · say or type “confirm purchase” · payment stays provider-hosted</small><div className="approval-actions"><button className="secondary-cta" onClick={clearApproval}>Cancel</button><button className="primary-cta" onClick={() => void approvePurchase().catch(() => undefined)} disabled={purchaseBusy}>Approve purchase <Icon>↗</Icon></button></div></div>}
-            {approval?.status === "approved" && <div className="success-card"><div className="success-icon">✓</div><div><strong>Approved for one checkout</strong><p>Expires in {expiryLabel}. Merchant page still requires final total and payment review.</p></div><button className="primary-cta" onClick={() => void openCheckout()} disabled={purchaseBusy}>Open secure checkout <Icon>↗</Icon></button></div>}
-            {approval?.status === "user_action_required" && <div className="success-card handoff"><div className="success-icon">↗</div><div><strong>Buyer action required</strong><p>Complete payment or authentication on merchant page. Parcel does not claim confirmation until merchant returns an order reference.</p></div><button className="secondary-cta" onClick={() => addAudit("Awaiting merchant confirmation", "No order reference observed", "active")}>Check status</button></div>}
-            {approval?.status === "expired" && <button className="primary-cta" onClick={() => { clearApproval(); void preparePurchase(); }}>Refresh expired approval <Icon>↻</Icon></button>}
-          </> : <div className="empty-review"><div className="empty-symbol">＋</div><h3>Choose an offer</h3><p>Your exact merchant variant, refreshed subtotal, and approval contract will appear here.</p></div>}
-          <div className="account-summary"><span className="approval-kicker">ACCOUNT</span><strong>{profileComplete(settings) ? settings.buyer.fullName : "Buyer profile incomplete"}</strong><p>{profileComplete(settings) ? `${settings.buyer.city}, ${settings.buyer.country} · ${settings.preferredWallet === "shop_pay" ? "Shop Pay preferred" : "Merchant wallet preferred"}` : "Add shipping/contact details in Account settings."}</p><button className="text-button" onClick={openSettings}>{profileComplete(settings) ? "Edit settings" : "Complete settings"}</button></div>
-          <div className="safety-note"><Icon>⌑</Icon><span><strong>Payment boundary</strong> Parcel stores contact/shipping locally. Card numbers, CVV, wallet passwords, OTPs, and 3DS codes never enter Parcel.</span></div>
-        </aside>
-      </section>
-
-      {settingsOpen && <div className="settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}><section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="settings-head"><div><span className="panel-index">ACCOUNT</span><h2 id="settings-title">Checkout settings</h2></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings">×</button></div><p className="settings-intro">Saved only on this device for this hackathon build. Contact and shipping can feed a future authenticated UCP checkout.</p><div className="settings-grid"><label>Full name<input value={settingsDraft.buyer.fullName} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, fullName: event.target.value } }))} autoComplete="name" /></label><label>Email<input type="email" value={settingsDraft.buyer.email} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, email: event.target.value } }))} autoComplete="email" /></label><label>Phone<input type="tel" value={settingsDraft.buyer.phone} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, phone: event.target.value } }))} autoComplete="tel" /></label><label>Address<input value={settingsDraft.buyer.addressLine1} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, addressLine1: event.target.value } }))} autoComplete="address-line1" /></label><label>Address line 2<input value={settingsDraft.buyer.addressLine2} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, addressLine2: event.target.value } }))} autoComplete="address-line2" /></label><label>City<input value={settingsDraft.buyer.city} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, city: event.target.value } }))} autoComplete="address-level2" /></label><label>Postal code<input value={settingsDraft.buyer.postalCode} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, postalCode: event.target.value } }))} autoComplete="postal-code" /></label><label>Country<select value={settingsDraft.buyer.country} onChange={(event) => setSettingsDraft((current) => ({ ...current, buyer: { ...current.buyer, country: event.target.value } }))}><option value="PL">Poland</option><option value="DE">Germany</option><option value="GB">United Kingdom</option><option value="US">United States</option></select></label></div><div className="payment-settings"><div><span className="approval-kicker">PAYMENT</span><h3>Tokenized wallet preference</h3><p>Raw card fields are intentionally unavailable. A delegated wallet token is required for invisible cross-merchant payment.</p></div><label>Preferred wallet<select value={settingsDraft.preferredWallet} onChange={(event) => setSettingsDraft((current) => ({ ...current, preferredWallet: event.target.value as AccountSettings["preferredWallet"] }))}><option value="shop_pay">Shop Pay</option><option value="merchant_wallet">Merchant saved wallet</option></select></label><div className="connection-status"><span className="status-dot warning" /><div><strong>Delegated payment not connected</strong><p>Current Global Catalog offers still require merchant handoff. Shop Pay platform registration and buyer identity linking are needed for true autopay.</p></div></div></div><div className="settings-toggles"><label><input type="checkbox" checked={settingsDraft.billingSameAsShipping} onChange={(event) => setSettingsDraft((current) => ({ ...current, billingSameAsShipping: event.target.checked }))} /><span><strong>Billing matches shipping</strong><small>Use saved address when provider supports it.</small></span></label><label><input type="checkbox" checked={settingsDraft.allowConversationalApproval} onChange={(event) => setSettingsDraft((current) => ({ ...current, allowConversationalApproval: event.target.checked }))} /><span><strong>Allow text and voice confirmation</strong><small>Requires exact phrase “confirm purchase”.</small></span></label><label><input type="checkbox" checked={settingsDraft.automaticCheckoutWhenSupported} onChange={(event) => setSettingsDraft((current) => ({ ...current, automaticCheckoutWhenSupported: event.target.checked }))} /><span><strong>Autopay when delegated wallet is supported</strong><small>Never bypasses OTP, 3DS, or merchant escalation.</small></span></label></div><div className="settings-actions"><button className="secondary-cta" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="primary-cta" onClick={saveSettings} disabled={!settingsLoaded}>Save to this device</button></div></section></div>}
-
-      <section className="audit-section"><div className="audit-heading"><div><p className="eyebrow">Receipts, not vibes</p><h2>Trust trail</h2></div><span className="audit-hash">LOCAL SESSION / NO CARD DATA</span></div><div className="audit-line">{audit.map((event) => <div className={`audit-event ${event.tone ?? ""}`} key={`${event.time}-${event.title}`}><span className="audit-dot" /><div><time>{event.time}</time><strong>{event.title}</strong><p>{event.detail}</p></div></div>)}</div></section>
-      <footer className="footer"><span>PARCEL / HACKATHON BUILD 01</span><span>Live catalog · explicit approval · merchant-hosted payment</span><span>UCP commerce flow <Icon>↗</Icon></span></footer>
-    </main>
+    <>
+      {view === "details" && <DetailsOnboarding initial={account.profile ?? blankProfile} busy={busy} error={error} onSubmit={(profile) => void saveProfile(profile)} />}
+      {view === "payment" && <PaymentOnboarding account={account} busy={busy} error={error} onBack={() => setView("details")} onConnect={() => void connectPayment()} onPreview={previewApp} />}
+      {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} />}
+      {view === "searching" && <SearchingView stage={stage} query={query} />}
+      {view === "results" && <ResultsView offers={offers} activeOffer={activeOffer} intent={intent} sources={sources} command={command} setCommand={setCommand} onCommand={() => void executeCommand()} onNewSearch={() => setView("home")} onAccount={() => setAccountOpen(true)} recording={recordingTarget === "command"} transcribing={transcribing} onDictate={() => void toggleDictation("command")} setOfferRef={setOfferRef} onPrevious={() => moveOffer(-1)} onNext={() => moveOffer(1)} purchase={purchase} paymentLabel={account?.payment.connected ? `${account.payment.brand ?? "Card"} •••• ${account.payment.last4 ?? "••••"}` : undefined} confirmPurchase={() => void confirmPurchase()} dismissPurchase={() => {
+        const wasDone = purchase.kind === "done";
+        setPurchase({ kind: "idle" });
+        if (wasDone) { setChat([]); setCommand(""); setView("home"); }
+      }} chat={chat} asking={asking} />}
+      {error && ["home", "results"].includes(view) && <div className="global-error" role="status"><WarningCircle weight="fill" /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><X weight="bold" /></button></div>}
+      {accountOpen && <AccountSheet account={account} onClose={() => setAccountOpen(false)} onConnectPayment={() => { setAccountOpen(false); setView("payment"); }} onEdit={() => { setAccountOpen(false); setView("details"); }} onSignOut={() => void signOut()} />}
+    </>
   );
 }

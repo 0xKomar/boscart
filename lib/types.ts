@@ -19,6 +19,28 @@ export type AccountSettings = {
   automaticCheckoutWhenSupported: boolean;
 };
 
+export type PaymentSummary = {
+  connected: boolean;
+  provider: "stripe" | "shop_pay" | "none";
+  brand?: string;
+  last4?: string;
+  funding?: string;
+  mode?: "test" | "live";
+};
+
+export type AccountSnapshot = {
+  profile: BuyerProfile | null;
+  payment: PaymentSummary;
+  capabilities: {
+    stripeSetup: boolean;
+    stripeMode: "test" | "live" | "none";
+    autonomousTestPurchase: boolean;
+    delegatedCheckout: boolean;
+    googleShopping: boolean;
+    onlineSearch: boolean;
+  };
+};
+
 export type Offer = {
   offerId: string;
   productId: string;
@@ -43,9 +65,30 @@ export type Offer = {
   selectedOptions: SelectedOption[];
   productUrl: string;
   checkoutUrl?: string;
-  source: "shopify_ucp" | "demo" | "google_shopping";
+  source: "shopify_ucp" | "demo" | "google_shopping" | "openai_web";
   checkoutMode: "agentic_ready" | "external";
   fetchedAt: string;
+};
+
+export type RankedOffer = Offer & {
+  rank: number;
+  matchScore: number;
+  matchReason: string;
+  autonomousEligible: boolean;
+  // Embedding matching-engine cosine similarity to the buyer intent (0..1).
+  similarity?: number;
+  // Accuracy auditor agent: how well the offer meets the buyer's stated specs.
+  accuracyScore?: number;
+  accuracyVerdict?: "strong" | "partial" | "risky";
+  accuracyNote?: string;
+};
+
+export type ShoppingIntent = {
+  searchQuery: string;
+  summary: string;
+  maxPriceMinor: number | null;
+  currency: string;
+  priorities: string[];
 };
 
 export type PurchaseApproval = {
