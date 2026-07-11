@@ -74,6 +74,7 @@ def run(target, engine=None):
 
     planner = Planner()
     browser = Browser()
+    browser.live_frame_path = os.path.join(runs_dir, "live.jpg")
     history = []
     prev_sig, repeats = None, 0
     last_notes = ""

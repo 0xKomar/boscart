@@ -77,6 +77,9 @@ export async function POST(request: Request) {
     // BROWSER_AGENT_HEADFUL=true opens a visible Camoufox window so you can watch
     // the checkout locally; otherwise it runs headless (backend default).
     headless: process.env.BROWSER_AGENT_HEADFUL === "true" ? false : (body.headless ?? true),
+    // Chromium enables the CDP screencast (embedded live video); override with
+    // BROWSER_AGENT_ENGINE=camoufox for maximum stealth (no live video then).
+    engine: (process.env.BROWSER_AGENT_ENGINE ?? "chromium") as "camoufox" | "chromium" | "firefox",
     maxSteps: typeof body.maxSteps === "number" ? body.maxSteps : undefined,
     timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
     runId,

@@ -16,6 +16,8 @@ class Browser:
         self._pw = None       # playwright, if used
         self.browser = None
         self.page = None
+        self._cdp = None                # CDP session for the live screencast
+        self.live_frame_path = None     # if set (Chromium), stream frames here
 
     def start(self):
         if self.engine == "camoufox":
@@ -27,10 +29,28 @@ class Browser:
         else:
             from playwright.sync_api import sync_playwright
             self._pw = sync_playwright().start()
-            launcher = getattr(self._pw, "firefox" if self.engine == "firefox" else "chromium")
-            args = [] if self.engine == "firefox" else ["--no-sandbox", "--disable-dev-shm-usage"]
-            self.browser = launcher.launch(headless=self.headless, args=args)
-            self.page = self.browser.new_page()
+            vw = int(os.getenv("VIEWPORT_W", "1536"))
+            vh = int(os.getenv("VIEWPORT_H", "864"))
+            if self.engine == "firefox":
+                self.browser = self._pw.firefox.launch(headless=self.headless)
+                self.page = self.browser.new_page(viewport={"width": vw, "height": vh})
+            else:
+                # Chromium with light stealth hardening so bot walls (DataDome /
+                # Cloudflare) treat it like a normal desktop browser. Enables the
+                # CDP screencast used for the embedded live-video preview.
+                self.browser = self._pw.chromium.launch(headless=self.headless, args=[
+                    "--no-sandbox", "--disable-dev-shm-usage",
+                    "--disable-blink-features=AutomationControlled",
+                ])
+                context = self.browser.new_context(
+                    locale="pl-PL",
+                    viewport={"width": vw, "height": vh},
+                    user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"),
+                )
+                context.add_init_script(
+                    "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
+                self.page = context.new_page()
         # Wider desktop viewport so heavy PL e-commerce layouts (price rail, etc.)
         # are fully captured in screenshots. 16:9 to match the preview panel.
         with contextlib.suppress(Exception):
@@ -45,19 +65,46 @@ class Browser:
             with contextlib.suppress(Exception):
                 d.accept()
         self.page.on("dialog", _accept_dialog)
+        self._start_screencast()
         return self.page
+
+    def _start_screencast(self):
+        """Chromium only: stream JPEG frames via CDP to live_frame_path for the
+        embedded live-video preview. No-op on Camoufox/Firefox (no CDP screencast)."""
+        if not self.live_frame_path or self.engine != "chromium":
+            return
+        import base64 as _b64
+        with contextlib.suppress(Exception):
+            self._cdp = self.page.context.new_cdp_session(self.page)
+
+            def _on_frame(params):
+                with contextlib.suppress(Exception):
+                    tmp = self.live_frame_path + ".tmp"
+                    with open(tmp, "wb") as fh:
+                        fh.write(_b64.b64decode(params["data"]))
+                    os.replace(tmp, self.live_frame_path)
+                with contextlib.suppress(Exception):
+                    self._cdp.send("Page.screencastFrameAck", {"sessionId": params["sessionId"]})
+
+            self._cdp.on("Page.screencastFrame", _on_frame)
+            self._cdp.send("Page.startScreencast", {
+                "format": "jpeg", "quality": 55,
+                "maxWidth": 1536, "maxHeight": 864, "everyNthFrame": 1,
+            })
 
     def goto(self, url):
         self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
         self.settle()
 
-    def settle(self, timeout=8000):
+    def settle(self, timeout=None):
         """Wait for the page to stop moving: network idle + a short paint delay.
-        This is most of what separates a harness that works from a script that flakes."""
+        Ad/tracking-heavy stores never reach true network idle, so cap the wait low
+        (SETTLE_MS, default 2.5s) instead of blocking the full timeout every step."""
+        timeout = timeout if timeout is not None else int(os.getenv("SETTLE_MS", "2500"))
         with contextlib.suppress(Exception):
             self.page.wait_for_load_state("networkidle", timeout=timeout)
         with contextlib.suppress(Exception):
-            self.page.wait_for_timeout(400)
+            self.page.wait_for_timeout(300)
 
     def screenshot(self, path):
         with contextlib.suppress(Exception):

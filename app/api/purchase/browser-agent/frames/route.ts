@@ -14,6 +14,18 @@ export async function GET(request: Request) {
   }
   const dir = path.join(process.cwd(), "agent-harness", "runs", id);
 
+  // Prefer the continuously-updated screencast frame (Chromium live video).
+  try {
+    const bytes = await fs.readFile(path.join(dir, "live.jpg"));
+    return NextResponse.json({
+      frame: `data:image/jpeg;base64,${bytes.toString("base64")}`,
+      file: "live.jpg",
+      live: true,
+    });
+  } catch {
+    /* no live frame yet — fall back to the per-step PNGs below */
+  }
+
   let pngs: string[];
   try {
     pngs = (await fs.readdir(dir)).filter((f) => f.toLowerCase().endsWith(".png"));
