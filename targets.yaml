@@ -1,0 +1,32 @@
+# Test targets for the fallback (Track B) harness, easy -> hard.
+# `stop_before_pay: true` means: reach the fully-populated order-review page,
+# screenshot it, and STOP (do not submit). Use for live/arbitrary sites.
+
+targets:
+  - name: saucedemo
+    url: https://www.saucedemo.com
+    goal: >
+      Log in, add the "Sauce Labs Backpack" to the cart, go to checkout,
+      fill the customer information from the vault profile, continue to the
+      order overview, and finish the order. This is a demo store with a fake
+      payment step, so complete it fully.
+    login_domain: saucedemo.com
+    stop_before_pay: false
+    max_steps: 30
+
+  - name: stripe_test_checkout
+    url: https://checkout.stripe.dev/  # replace with your friend's test checkout URL
+    goal: >
+      Reach the payment form and pay with the sandbox card from the vault.
+      Test mode, so complete the purchase and capture the confirmation.
+    stop_before_pay: false
+    max_steps: 25
+
+  - name: live_retailer_example
+    url: https://REPLACE-with-a-real-product-page
+    goal: >
+      Add this product to the cart and proceed all the way to the final
+      order-review page with shipping and the sandbox card entered. Do NOT
+      submit the order.
+    stop_before_pay: true
+    max_steps: 40
