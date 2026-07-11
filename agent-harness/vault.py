@@ -9,17 +9,32 @@ from urllib.parse import urlparse
 
 class Vault:
     def __init__(self, path="vault.json"):
-        if not os.path.exists(path):
+        if os.path.exists(path):
+            with open(path) as f:
+                self.data = json.load(f)
+        elif os.getenv("HARNESS_BUYER_JSON"):
+            # A calling backend (e.g. the Next.js purchase route) supplies buyer
+            # data via env, so a local vault.json is optional in that mode.
+            self.data = {}
+        else:
             raise FileNotFoundError(
                 f"{path} not found. Copy vault.example.json -> vault.json and fill it in."
             )
-        with open(path) as f:
-            self.data = json.load(f)
         self._flat = {}
         for k, v in self.data.get("profile", {}).items():
             self._flat[k] = v
         for k, v in self.data.get("sandbox_card", {}).items():
             self._flat[k] = v
+        # Per-run buyer override injected by the backend (the logged-in account
+        # profile). Overrides file values so the harness fills the right user's data.
+        raw = os.getenv("HARNESS_BUYER_JSON")
+        if raw:
+            try:
+                for k, v in json.loads(raw).items():
+                    if v not in (None, ""):
+                        self._flat[k] = v
+            except (ValueError, TypeError):
+                pass
 
     def for_login(self, url_or_domain):
         """Return {username, password} for a domain, or None."""

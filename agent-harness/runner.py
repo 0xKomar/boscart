@@ -35,6 +35,7 @@ def load_target(args):
             "stop_before_pay": args.stop_before_pay,
             "max_steps": args.max_steps,
             "login_domain": None,
+            "run_id": args.run_id,
         }
     with open("targets.yaml") as f:
         targets = yaml.safe_load(f)["targets"]
@@ -53,12 +54,19 @@ def run(target, engine=None):
 
     track = choose_track(target["url"])
     print(f"[router] {target['name']} -> Track {track}")
+    result = {
+        "url": target["url"], "goal": target["goal"], "track": track,
+        "outcome": "unknown", "reason": "", "steps": 0, "artifacts_dir": None,
+    }
     if track == "A":
         print("[router] protocol path is owned by the payments teammate; not handled here.")
-        return
+        result.update(outcome="protocol_track_a",
+                      reason="Merchant advertises an agent-commerce protocol; the payments rail handles this, not the browser.")
+        return result
 
-    runs_dir = os.path.join("runs", f"{target['name']}-{int(time.time())}")
+    runs_dir = os.path.join("runs", target.get("run_id") or f"{target['name']}-{int(time.time())}")
     os.makedirs(runs_dir, exist_ok=True)
+    result["artifacts_dir"] = runs_dir
 
     vault = Vault()
     if target.get("login_domain"):
@@ -83,6 +91,7 @@ def run(target, engine=None):
                 browser.screenshot(path)
                 print(f"[step {step}] HANDOFF -> {reason}  ({path})")
                 print("  A human must complete this gate. Pausing.")
+                result.update(outcome="handoff", reason=reason, steps=step)
                 break
 
             # OBSERVE  (screenshot goes to the planner too — vision, like a browser harness)
@@ -122,15 +131,18 @@ def run(target, engine=None):
             if repeats >= 4:
                 browser.screenshot(os.path.join(runs_dir, f"{step:02d}-stuck.png"))
                 print(f"[stuck] same action x5 ({sig}); aborting to avoid a loop.")
+                result.update(outcome="stuck", reason=f"Repeated the same action without visible progress ({sig}).", steps=step)
                 break
 
             if action.get("action") == "done":
                 browser.screenshot(os.path.join(runs_dir, f"{step:02d}-done.png"))
                 print(f"[done] {action.get('reason','')}")
+                result.update(outcome="done", reason=action.get("reason", ""), steps=step)
                 break
             if action.get("action") == "handoff":
                 browser.screenshot(os.path.join(runs_dir, f"{step:02d}-handoff.png"))
                 print(f"[handoff] {action.get('reason','')}")
+                result.update(outcome="handoff", reason=action.get("reason", ""), steps=step)
                 break
 
             # ACT
@@ -140,10 +152,13 @@ def run(target, engine=None):
                 print(f"  [act error] {repr(e)[:160]} — re-observing")
         else:
             print("[stop] hit max_steps without a terminal state.")
+            result.update(outcome="max_steps", reason="Hit the step cap without reaching a terminal state.",
+                          steps=target["max_steps"])
 
         print(f"[artifacts] screenshots in {runs_dir}/")
     finally:
         browser.close()
+    return result
 
 
 def main():
@@ -154,10 +169,16 @@ def main():
     ap.add_argument("--stop-before-pay", action="store_true")
     ap.add_argument("--max-steps", type=int, default=40)
     ap.add_argument("--engine", choices=["camoufox", "chromium", "firefox"])
+    ap.add_argument("--run-id", dest="run_id",
+                    help="fixed name for the runs/<id> artifacts dir (lets a backend stream the live preview)")
+    ap.add_argument("--json", action="store_true",
+                    help="emit a machine-readable __HARNESS_RESULT__ line for a calling backend")
     args = ap.parse_args()
     if not args.target and not args.url:
         ap.error("pass --target NAME or --url URL")
-    run(load_target(args), engine=args.engine)
+    result = run(load_target(args), engine=args.engine)
+    if args.json:
+        print("__HARNESS_RESULT__ " + json.dumps(result or {}))
 
 
 if __name__ == "__main__":

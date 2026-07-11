@@ -395,6 +395,21 @@ img { display: block; max-width: 100%; }
 .purchase-progress { position: relative; height: 5px; margin: 22px auto 0; max-width: 240px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
 .purchase-progress span { position: absolute; inset: 0; width: 45%; border-radius: 999px; background: var(--accent-deep); animation: purchaseProgress 1.15s cubic-bezier(.65,0,.35,1) infinite; }
 @keyframes purchaseProgress { 0% { transform: translateX(-120%); } 100% { transform: translateX(320%); } }
+.preview-dock { position: fixed; top: 20px; right: 20px; z-index: 60; width: min(92vw, 460px); display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: 0 24px 70px var(--shadow); animation: purchaseIn .28s cubic-bezier(.2,.8,.2,1); }
+.preview-dock.full { inset: 0; width: 100vw; height: 100vh; max-width: none; border-radius: 0; border: none; }
+.preview-dock-head { display: flex; align-items: center; gap: 9px; padding: 11px 12px 11px 14px; border-bottom: 1px solid var(--line-strong); font-size: 13px; flex: 0 0 auto; }
+.preview-dock-head .spin { width: 16px; height: 16px; color: var(--accent-deep); }
+.preview-dock-head strong { flex: 1; font-weight: 600; letter-spacing: -.01em; }
+.preview-dock-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--muted); font-size: 17px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.preview-dock-btn:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--accent-deep); }
+.preview-dock-img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #0a100b; }
+.preview-dock.full .preview-dock-img { flex: 1; min-height: 0; aspect-ratio: auto; }
+.preview-dock-loading { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; aspect-ratio: 16 / 9; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); color: var(--muted); font-size: 13px; }
+.preview-dock.full .preview-dock-loading { flex: 1; min-height: 0; aspect-ratio: auto; }
+.preview-dock-loading .spin { width: 20px; height: 20px; color: var(--accent-deep); }
+.preview-dock-caption { padding: 11px 14px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line-strong); flex: 0 0 auto; }
+.preview-launcher { position: fixed; top: 20px; right: 20px; z-index: 60; display: flex; align-items: center; gap: 9px; padding: 11px 16px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: 0 16px 44px var(--shadow); font-size: 13px; font-weight: 600; cursor: pointer; animation: purchaseIn .28s cubic-bezier(.2,.8,.2,1); }
+.preview-launcher .spin { width: 16px; height: 16px; color: var(--accent-deep); }
 .purchase-confirm, .purchase-success, .purchase-blocked { display: grid; place-items: center; width: 58px; height: 58px; margin: 0 auto; border-radius: 20px; }
 .purchase-confirm { color: var(--accent-deep); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .purchase-success { color: var(--accent-ink); background: var(--accent); }

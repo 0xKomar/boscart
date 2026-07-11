@@ -144,6 +144,20 @@ const explicit = await post("/api/purchase/autonomous", {
 assert(explicit.status === 401 && explicit.data.code === "auth_required", "explicit purchase bypassed auth");
 mark("purchase auth and no-charge guard");
 
+const browserCheckout = await post("/api/purchase/browser-agent", {
+  url: "https://example.com/products/smoke",
+  title: "Smoke product",
+});
+assert(
+  browserCheckout.status === 401 && browserCheckout.data.code === "auth_required",
+  "browser checkout bypassed auth",
+);
+const invalidFrame = await request("/api/purchase/browser-agent/frames?id=../bad");
+assert(invalidFrame.status === 400, "browser checkout frame id traversal accepted");
+const emptyFrame = await request("/api/purchase/browser-agent/frames?id=smoke-missing-run");
+assert(emptyFrame.status === 200 && emptyFrame.data.frame === null, "missing checkout frame did not return empty state");
+mark("browser checkout auth and frame guards");
+
 const noAudio = await post("/api/transcribe");
 assert([400, 503].includes(noAudio.status), `transcription guard returned ${noAudio.status}`);
 mark("dictation input guard");
