@@ -1,0 +1,25 @@
+{
+  "_comment": "Copy to vault.json (gitignored). The planner NEVER sees secret values. It emits placeholders like {{vault.card_number}} which runner.py substitutes at action time, so credentials/cards stay out of the LLM context.",
+  "profile": {
+    "first_name": "Test",
+    "last_name": "Buyer",
+    "email": "test.buyer@example.com",
+    "phone": "5551234567",
+    "address1": "1 Market St",
+    "address2": "",
+    "city": "San Francisco",
+    "state": "CA",
+    "zip": "94105",
+    "country": "United States"
+  },
+  "logins": {
+    "saucedemo.com": { "username": "standard_user", "password": "secret_sauce" }
+  },
+  "sandbox_card": {
+    "card_number": "4242424242424242",
+    "exp_month": "12",
+    "exp_year": "2030",
+    "cvc": "123",
+    "name_on_card": "Test Buyer"
+  }
+}
