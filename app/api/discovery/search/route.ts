@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { searchGoogleShopping } from "@/lib/google-shopping";
+import { searchPepperDeals } from "@/lib/pepper";
 import {
   analyzeShoppingIntent,
   auditOffers,
@@ -64,8 +65,15 @@ export async function POST(request: Request) {
     })
     : Promise.resolve([] as Offer[]);
 
-  const [online, google] = await Promise.all([webPromise, googlePromise]);
-  const candidates = dedupeOffers([...online, ...google]);
+  // Deals agent — on-demand scrape of the Pepper community-deals network. Finds
+  // live, discounted offers and their links. Needs no API key; on by default.
+  const pepperPromise = searchPepperDeals(intent.searchQuery, country).catch((error) => {
+    console.error("Pepper deals discovery failed", error instanceof Error ? error.message : error);
+    return [] as Offer[];
+  });
+
+  const [online, google, pepper] = await Promise.all([webPromise, googlePromise, pepperPromise]);
+  const candidates = dedupeOffers([...pepper, ...online, ...google]);
 
   // Matching engine — embed intent + candidates, shortlist by cosine similarity.
   const { shortlist, similarity } = await matchByEmbedding(candidates, intent, 12);
@@ -84,6 +92,7 @@ export async function POST(request: Request) {
       shopify: 0,
       googleShopping: google.length,
       onlineAgent: online.length,
+      pepper: pepper.length,
       model: configuredShoppingModel,
     },
     warning: offers.length === 0 ? "No verified offers found. Try broader wording." : undefined,

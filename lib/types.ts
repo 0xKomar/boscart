@@ -65,7 +65,7 @@ export type Offer = {
   selectedOptions: SelectedOption[];
   productUrl: string;
   checkoutUrl?: string;
-  source: "shopify_ucp" | "demo" | "google_shopping" | "openai_web";
+  source: "shopify_ucp" | "demo" | "google_shopping" | "openai_web" | "pepper";
   checkoutMode: "agentic_ready" | "external";
   fetchedAt: string;
 };

@@ -19,6 +19,7 @@ import {
   Sparkle,
   SpinnerGap,
   Stop,
+  Tag,
   User,
   WarningCircle,
   X,
@@ -26,7 +27,7 @@ import {
 import type { AccountSnapshot, BuyerProfile, RankedOffer, ShoppingIntent } from "@/lib/types";
 
 type View = "boot" | "auth" | "details" | "payment" | "home" | "searching" | "results";
-type SearchSources = { shopify: number; googleShopping: number; onlineAgent: number; model: string };
+type SearchSources = { shopify: number; googleShopping: number; onlineAgent: number; pepper: number; model: string };
 type PurchaseState =
   | { kind: "idle" }
   | { kind: "confirm"; offer: RankedOffer; command: string }
@@ -417,6 +418,7 @@ function HomeView({
         />
         <div className="source-row" aria-label="Search sources">
           <span><GlobeHemisphereWest weight="duotone" />Whole-web search</span>
+          <span><Tag weight="duotone" />Live deal-site discounts</span>
           <span><Sparkle weight="duotone" />Multi-agent ranking</span>
           <span><ShieldCheck weight="duotone" />Accuracy audit</span>
         </div>
@@ -564,6 +566,7 @@ function ResultsView({
         <div><h1>Five best matches</h1><p>{intent?.summary}</p></div>
         <div className="source-summary">
           <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers</span>
+          {(sources?.pepper ?? 0) > 0 && <span>{sources?.pepper} deal-site discounts</span>}
           <span>Multi-agent ranked</span>
           <span>Accuracy audited</span>
         </div>

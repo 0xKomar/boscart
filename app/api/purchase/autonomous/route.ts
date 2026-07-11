@@ -2,9 +2,42 @@ import { NextResponse } from "next/server";
 import { getAccount } from "@/lib/account-store";
 import { OfferResolutionError, resolveFreshOffer } from "@/lib/offers";
 import { stripeMode, stripeRequest } from "@/lib/stripe";
-import type { Offer, SelectedOption } from "@/lib/types";
+import { buyerFromProfile, runBrowserAgent } from "@/lib/browser-agent";
+import type { BuyerProfile, Offer, SelectedOption } from "@/lib/types";
+
+// child_process (browser fallback) needs the Node runtime; the browser run is slow.
+export const runtime = "nodejs";
+export const maxDuration = 300;
 
 type StripePaymentIntent = { id: string; status: string; last_payment_error?: { message?: string } };
+
+// When a merchant can't be paid via a delegated token, optionally drive the
+// merchant's own site with the browser harness instead of returning a dead 409.
+// Gated behind ENABLE_BROWSER_FALLBACK so the strict payment boundary is the
+// default. Returns a NextResponse when it ran, or null to fall through to 409.
+async function browserFallback(url: string | undefined, title: string | undefined, profile: BuyerProfile | null) {
+  if (process.env.ENABLE_BROWSER_FALLBACK !== "true") return null;
+  const link = typeof url === "string" ? url.trim() : "";
+  if (!link || !profile) return null;
+  const result = await runBrowserAgent({
+    url: link,
+    goal: title ? `Buy "${title}": add it to the cart and reach the order-review / payment page.` : undefined,
+    buyer: buyerFromProfile(profile),
+    stopBeforePay: true,
+  });
+  const reachedCheckout = result.outcome === "done" || result.outcome === "handoff";
+  return NextResponse.json({
+    status: result.outcome === "done" ? "completed" : reachedCheckout ? "handed_off" : "incomplete",
+    mode: "browser_agent",
+    handledVia: "browser_fallback",
+    reachedCheckout,
+    outcome: result.outcome,
+    reason: result.reason,
+    steps: result.steps,
+    productUrl: result.url,
+    artifactsDir: result.artifactsDir,
+  });
+}
 
 function explicitPurchaseCommand(value: string) {
   const raw = value.trim().toLowerCase();
@@ -26,6 +59,8 @@ export async function POST(request: Request) {
     quantity?: number;
     country?: string;
     command?: string;
+    url?: string;
+    title?: string;
   };
   if (!explicitPurchaseCommand(String(body.command ?? ""))) {
     return NextResponse.json({ error: "Exact purchase command required", code: "confirmation_required" }, { status: 400 });
@@ -57,6 +92,8 @@ export async function POST(request: Request) {
     body.productId.startsWith("google-") ||
     body.productId.startsWith("web-")
   ) {
+    const fallback = await browserFallback(body.url, body.title, account.profile);
+    if (fallback) return fallback;
     return NextResponse.json({
       error: "This merchant does not expose delegated autonomous payment. Stripe card tokens cannot be sent to an unrelated merchant.",
       code: "delegated_payment_required",
@@ -84,6 +121,8 @@ export async function POST(request: Request) {
       stripeMode() === "test" &&
       process.env.ENABLE_STRIPE_TEST_PURCHASES === "true";
     if (!testPurchaseAllowed) {
+      const fallback = await browserFallback(offer.productUrl, offer.title, account.profile);
+      if (fallback) return fallback;
       return NextResponse.json({
         error: "This merchant does not expose delegated autonomous payment. Stripe card tokens cannot be sent to an unrelated merchant.",
         code: "delegated_payment_required",
