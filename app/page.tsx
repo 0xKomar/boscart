@@ -20,13 +20,26 @@ import {
   SpinnerGap,
   Stop,
   User,
+  Waveform,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
-import type { AccountSnapshot, BuyerProfile, RankedOffer, ShoppingIntent } from "@/lib/types";
+import { useVoiceAgent, VoiceOverlay } from "./voice";
+import type {
+  AccountSnapshot,
+  BuyerProfile,
+  CandidateSite,
+  ClarifyAnswer,
+  ClarifyQuestion,
+  RankedOffer,
+  SearchEvent,
+  SearchSources,
+  ShoppingIntent,
+} from "@/lib/types";
 
 type View = "boot" | "auth" | "details" | "payment" | "home" | "searching" | "results";
-type SearchSources = { shopify: number; googleShopping: number; onlineAgent: number; model: string };
+type StageStatus = "pending" | "active" | "done";
+type StageLive = { status: StageStatus; detail?: string };
 type PurchaseState =
   | { kind: "idle" }
   | { kind: "confirm"; offer: RankedOffer; command: string }
@@ -47,27 +60,15 @@ const blankProfile: BuyerProfile = {
   country: "PL",
 };
 
-const loadingStages = [
-  {
-    label: "Understanding your request",
-    agent: "Intent agent",
-    steps: ["Reading what you asked for", "Extracting budget and constraints", "Locking country and currency"],
-  },
-  {
-    label: "Searching the whole web",
-    agent: "Discovery agent",
-    steps: ["Querying stores across the internet", "Scanning retailers and marketplaces", "Opening product pages", "Pulling live prices and stock"],
-  },
-  {
-    label: "Matching and selecting five best",
-    agent: "Matching + selector agents",
-    steps: ["Embedding your intent", "Scoring semantic similarity", "Shortlisting closest matches", "Selecting the top five"],
-  },
-  {
-    label: "Auditing accuracy to your specs",
-    agent: "Accuracy auditor",
-    steps: ["Checking budget fit", "Verifying specs and availability", "Scoring match to your needs"],
-  },
+// The pipeline the buyer sees animate, in order. Stage ids match the events the
+// streaming discovery endpoint emits.
+const PIPELINE: Array<{ id: string; label: string; agent: string }> = [
+  { id: "understand", label: "Understanding your request", agent: "Intent agent" },
+  { id: "sites", label: "Scouting 20 storefronts", agent: "Site scout" },
+  { id: "scan", label: "Scanning stores for matches", agent: "Discovery agents" },
+  { id: "relevance", label: "Ranking by relevance", agent: "Relevance engine" },
+  { id: "rank", label: "Selecting the top 10", agent: "Selector agent" },
+  { id: "audit", label: "Auditing accuracy", agent: "Accuracy auditor" },
 ];
 
 function money(amountMinor: number, currency: string) {
@@ -110,7 +111,7 @@ function isPurchaseCommand(value: string) {
 function Brand() {
   return (
     <div className="brand" aria-label="Boscart home">
-      <span className="brand-glyph"><img src="/cart-logo.jpg" alt="" /></span>
+      <span className="brand-glyph"><img src="/cart-logo.png" alt="" /></span>
       <span>Boscart</span>
     </div>
   );
@@ -158,32 +159,34 @@ function AuthView({
     <main className="onboarding-shell">
       <section className="onboarding-form-panel">
         <header className="onboarding-header"><Brand /><span>{signup ? "Create account" : "Welcome back"}</span></header>
-        <div className="onboarding-copy">
-          <span className="onboarding-count">Step 1</span>
-          <h1>{signup ? "Create your Boscart account" : "Sign in to Boscart"}</h1>
-          <p>{signup ? "One account keeps your delivery details and payment ready for every purchase." : "Your saved details and payment are waiting."}</p>
-        </div>
-        <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(mode, email, password); }}>
-          <label className="field full-field">
-            <span>Email</span>
-            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
-          </label>
-          <label className="field full-field">
-            <span>Password</span>
-            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={signup ? "new-password" : "current-password"} minLength={8} required />
-          </label>
-          {signup && <p className="field-hint">At least 8 characters.</p>}
-          {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
-          <button className="primary-button full-field" type="submit" disabled={busy}>
-            {busy ? <SpinnerGap className="spin" /> : <LockKey weight="bold" />}
-            {signup ? "Create account" : "Sign in"}
+        <div className="onboarding-body">
+          <div className="onboarding-copy">
+            <span className="onboarding-count">Step 1</span>
+            <h1>{signup ? "Create your Boscart account" : "Sign in to Boscart"}</h1>
+            <p>{signup ? "One account keeps your delivery details and payment ready for every purchase." : "Your saved details and payment are waiting."}</p>
+          </div>
+          <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(mode, email, password); }}>
+            <label className="field full-field">
+              <span>Email</span>
+              <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
+            </label>
+            <label className="field full-field">
+              <span>Password</span>
+              <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={signup ? "new-password" : "current-password"} minLength={8} required />
+            </label>
+            {signup && <p className="field-hint">At least 8 characters.</p>}
+            {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
+            <button className="primary-button full-field" type="submit" disabled={busy}>
+              {busy ? <SpinnerGap className="spin" /> : <LockKey weight="bold" />}
+              {signup ? "Create account" : "Sign in"}
+            </button>
+          </form>
+          <button className="text-link" type="button" onClick={() => setMode(signup ? "login" : "signup")}>
+            {signup ? "Already have an account? Sign in" : "New here? Create an account"}
           </button>
-        </form>
-        <button className="text-link" type="button" onClick={() => setMode(signup ? "login" : "signup")}>
-          {signup ? "Already have an account? Sign in" : "New here? Create an account"}
-        </button>
+        </div>
       </section>
-      <BrandAside headline={<>Tell it what to&nbsp;buy.<br />It finds the best&nbsp;five.</>} sub="Boscart searches the whole web, matches offers to your needs, and prepares checkout." />
+      <BrandAside headline={<>Tell it what to&nbsp;buy.<br />Agents find the&nbsp;best.</>} sub="Boscart scouts 20 stores, matches offers to your needs, and prepares checkout." />
     </main>
   );
 }
@@ -191,7 +194,6 @@ function AuthView({
 function BrandAside({ headline, sub }: { headline: ReactNode; sub: string }) {
   return (
     <aside className="onboarding-visual" aria-hidden="true">
-      <span className="visual-brandmark"><img src="/cart-logo.jpg" alt="" /></span>
       <h2 className="visual-headline">{headline}</h2>
       <p className="visual-sub">{sub}</p>
       <div className="visual-note"><ShieldCheck weight="fill" /><span>Encrypted account &amp; checkout</span></div>
@@ -219,56 +221,58 @@ function DetailsOnboarding({
     <main className="onboarding-shell">
       <section className="onboarding-form-panel">
         <header className="onboarding-header"><Brand /><span>Personal details</span></header>
-        <div className="onboarding-copy">
-          <span className="onboarding-count">1 of 2</span>
-          <h1>Where should we send it?</h1>
-          <p>Save delivery details once. Boscart uses them only to prepare your purchase.</p>
+        <div className="onboarding-body">
+          <div className="onboarding-copy">
+            <span className="onboarding-count">1 of 2</span>
+            <h1>Where should we send it?</h1>
+            <p>Save delivery details once. Boscart uses them only to prepare your purchase.</p>
+          </div>
+          <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(profile); }}>
+            <label className="field full-field">
+              <span>Full name</span>
+              <input value={profile.fullName} onChange={(event) => update("fullName", event.target.value)} autoComplete="name" required />
+            </label>
+            <label className="field">
+              <span>Email</span>
+              <input type="email" value={profile.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" required />
+            </label>
+            <label className="field">
+              <span>Phone</span>
+              <input type="tel" value={profile.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" />
+            </label>
+            <label className="field full-field">
+              <span>Address</span>
+              <input value={profile.addressLine1} onChange={(event) => update("addressLine1", event.target.value)} autoComplete="address-line1" required />
+            </label>
+            <label className="field full-field">
+              <span>Apartment, suite, or floor</span>
+              <input value={profile.addressLine2} onChange={(event) => update("addressLine2", event.target.value)} autoComplete="address-line2" />
+            </label>
+            <label className="field">
+              <span>City</span>
+              <input value={profile.city} onChange={(event) => update("city", event.target.value)} autoComplete="address-level2" required />
+            </label>
+            <label className="field">
+              <span>Postal code</span>
+              <input value={profile.postalCode} onChange={(event) => update("postalCode", event.target.value)} autoComplete="postal-code" required />
+            </label>
+            <label className="field full-field">
+              <span>Country</span>
+              <select value={profile.country} onChange={(event) => update("country", event.target.value)} autoComplete="country">
+                <option value="PL">Poland</option>
+                <option value="DE">Germany</option>
+                <option value="GB">United Kingdom</option>
+                <option value="US">United States</option>
+              </select>
+            </label>
+            {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
+            <button className="primary-button full-field" type="submit" disabled={busy}>
+              {busy ? <SpinnerGap className="spin" /> : null}
+              Continue
+              {!busy ? <ArrowRight weight="bold" /> : null}
+            </button>
+          </form>
         </div>
-        <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(profile); }}>
-          <label className="field full-field">
-            <span>Full name</span>
-            <input value={profile.fullName} onChange={(event) => update("fullName", event.target.value)} autoComplete="name" required />
-          </label>
-          <label className="field">
-            <span>Email</span>
-            <input type="email" value={profile.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" required />
-          </label>
-          <label className="field">
-            <span>Phone</span>
-            <input type="tel" value={profile.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" />
-          </label>
-          <label className="field full-field">
-            <span>Address</span>
-            <input value={profile.addressLine1} onChange={(event) => update("addressLine1", event.target.value)} autoComplete="address-line1" required />
-          </label>
-          <label className="field full-field">
-            <span>Apartment, suite, or floor</span>
-            <input value={profile.addressLine2} onChange={(event) => update("addressLine2", event.target.value)} autoComplete="address-line2" />
-          </label>
-          <label className="field">
-            <span>City</span>
-            <input value={profile.city} onChange={(event) => update("city", event.target.value)} autoComplete="address-level2" required />
-          </label>
-          <label className="field">
-            <span>Postal code</span>
-            <input value={profile.postalCode} onChange={(event) => update("postalCode", event.target.value)} autoComplete="postal-code" required />
-          </label>
-          <label className="field full-field">
-            <span>Country</span>
-            <select value={profile.country} onChange={(event) => update("country", event.target.value)} autoComplete="country">
-              <option value="PL">Poland</option>
-              <option value="DE">Germany</option>
-              <option value="GB">United Kingdom</option>
-              <option value="US">United States</option>
-            </select>
-          </label>
-          {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
-          <button className="primary-button full-field" type="submit" disabled={busy}>
-            {busy ? <SpinnerGap className="spin" /> : null}
-            Continue
-            {!busy ? <ArrowRight weight="bold" /> : null}
-          </button>
-        </form>
       </section>
       <BrandAside headline={<>Where should we&nbsp;send it?</>} sub="Save delivery details once. Boscart reuses them only to prepare your purchase." />
     </main>
@@ -335,6 +339,8 @@ function SearchComposer({
   recording,
   transcribing,
   onDictate,
+  onVoice,
+  voiceActive = false,
   compact = false,
 }: {
   value: string;
@@ -343,6 +349,8 @@ function SearchComposer({
   recording: boolean;
   transcribing: boolean;
   onDictate: () => void;
+  onVoice?: () => void;
+  voiceActive?: boolean;
   compact?: boolean;
 }) {
   return (
@@ -367,6 +375,17 @@ function SearchComposer({
           onClick={onDictate}
           label="Dictate request"
         />
+        {onVoice && (
+          <button
+            className={`icon-action voice-launch ${voiceActive ? "active" : ""}`}
+            type="button"
+            onClick={onVoice}
+            disabled={transcribing}
+            aria-label={voiceActive ? "Stop voice agent" : "Start voice agent"}
+          >
+            <Waveform weight={voiceActive ? "fill" : "bold"} />
+          </button>
+        )}
         <button className="submit-action" type="button" onClick={onSubmit} disabled={!value.trim() || transcribing} aria-label="Submit">
           {transcribing ? <SpinnerGap className="spin" /> : <ArrowUp weight="bold" />}
         </button>
@@ -384,6 +403,12 @@ function HomeView({
   transcribing,
   onDictate,
   onAccount,
+  onVoice,
+  clarify,
+  clarifyAnswers,
+  onPickAnswer,
+  onSubmitAnswers,
+  onSkipClarify,
 }: {
   account: AccountSnapshot;
   query: string;
@@ -393,7 +418,14 @@ function HomeView({
   transcribing: boolean;
   onDictate: () => void;
   onAccount: () => void;
+  onVoice: () => void;
+  clarify: ClarifyQuestion[];
+  clarifyAnswers: Record<string, string>;
+  onPickAnswer: (question: string, answer: string) => void;
+  onSubmitAnswers: () => void;
+  onSkipClarify: () => void;
 }) {
+  const clarifying = clarify.length > 0;
   return (
     <main className="home-shell">
       <header className="app-header">
@@ -405,8 +437,17 @@ function HomeView({
       </header>
       <section className="search-hero">
         <div className="hero-mark"><Sparkle weight="fill" /></div>
-        <h1>Tell me what to buy for you</h1>
-        <p>Describe the product, budget, and what matters. Voice records your request only.</p>
+        <h1>{clarifying ? "Help me narrow it down" : "Tell me what to buy for you"}</h1>
+        <p>{clarifying ? "Tap what fits, then search — or skip and I'll use my best guess." : "Describe the product, budget, and what matters. Voice records your request only."}</p>
+        {clarifying && (
+          <ClarifyTiles
+            questions={clarify}
+            answers={clarifyAnswers}
+            onPick={onPickAnswer}
+            onSubmit={onSubmitAnswers}
+            onSkip={onSkipClarify}
+          />
+        )}
         <SearchComposer
           value={query}
           onChange={setQuery}
@@ -414,9 +455,13 @@ function HomeView({
           recording={recording}
           transcribing={transcribing}
           onDictate={onDictate}
+          onVoice={onVoice}
         />
+        <button type="button" className="voice-hint" onClick={onVoice}>
+          <Waveform weight="fill" />Talk to the voice agent
+        </button>
         <div className="source-row" aria-label="Search sources">
-          <span><GlobeHemisphereWest weight="duotone" />Whole-web search</span>
+          <span><GlobeHemisphereWest weight="duotone" />20-store scan</span>
           <span><Sparkle weight="duotone" />Multi-agent ranking</span>
           <span><ShieldCheck weight="duotone" />Accuracy audit</span>
         </div>
@@ -425,32 +470,72 @@ function HomeView({
   );
 }
 
-function SearchingView({ stage, query }: { stage: number; query: string }) {
-  const [subIndex, setSubIndex] = useState(0);
+function SiteChip({ site, state }: { site: CandidateSite; state: "waiting" | "scanning" | "hit" | "empty" }) {
+  return (
+    <span className={`site-chip ${state}`} title={site.reason}>
+      <span className="site-chip-dot" />
+      <span className="site-chip-domain">{site.domain}</span>
+      {state === "scanning" && <SpinnerGap className="spin" />}
+      {state === "hit" && <Check weight="bold" />}
+    </span>
+  );
+}
+
+function SearchingView({
+  query,
+  understanding,
+  stages,
+  sites,
+  matched,
+}: {
+  query: string;
+  understanding: string;
+  stages: Record<string, StageLive>;
+  sites: CandidateSite[];
+  matched: Record<string, number> | null;
+}) {
+  // Animate the site chips sweeping to "scanning" while the scan stage runs,
+  // then resolve each to hit/empty once real match counts arrive.
+  const [sweep, setSweep] = useState(0);
+  const scanState = stages.scan?.status ?? "pending";
   useEffect(() => {
-    setSubIndex(0);
-    const steps = loadingStages[stage]?.steps ?? [];
-    if (steps.length <= 1) return;
-    const id = window.setInterval(() => setSubIndex((current) => (current + 1) % steps.length), 950);
+    if (scanState !== "active" || sites.length === 0) return;
+    setSweep(0);
+    const id = window.setInterval(() => setSweep((n) => Math.min(sites.length, n + 1)), 90);
     return () => window.clearInterval(id);
-  }, [stage]);
+  }, [scanState, sites.length]);
+
+  const chipState = (domain: string, index: number): "waiting" | "scanning" | "hit" | "empty" => {
+    if (matched) return (matched[domain] ?? 0) > 0 ? "hit" : "empty";
+    if (scanState !== "active") return "waiting";
+    return index < sweep ? "scanning" : "waiting";
+  };
 
   return (
     <main className="searching-shell">
       <header className="app-header"><Brand /><span className="secure-label"><ShieldCheck />Protected search</span></header>
       <section className="searching-content">
         <div className="search-orbit"><MagnifyingGlass weight="bold" /><span /></div>
-        <h1>Finding your best five</h1>
-        <p>{query}</p>
+        <h1>Running your search agents</h1>
+        <p className="searching-query">{understanding || query}</p>
         <div className="stage-list" aria-live="polite">
-          {loadingStages.map((item, index) => {
-            const state = index < stage ? "done" : index === stage ? "active" : "";
+          {PIPELINE.map((item) => {
+            const live = stages[item.id]?.status ?? "pending";
             return (
-              <div className={`stage-item ${state}`} key={item.label}>
-                <span className="stage-status">{index < stage ? <Check weight="bold" /> : index === stage ? <SpinnerGap className="spin" /> : null}</span>
+              <div className={`stage-item ${live === "done" ? "done" : live === "active" ? "active" : ""}`} key={item.id}>
+                <span className="stage-status">
+                  {live === "done" ? <Check weight="bold" /> : live === "active" ? <SpinnerGap className="spin" /> : <span className="stage-pending-dot" />}
+                </span>
                 <div className="stage-body">
                   <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
-                  {index === stage && <span className="stage-substep" key={subIndex}>{item.steps[subIndex]}</span>}
+                  {stages[item.id]?.detail && <span className="stage-substep">{stages[item.id]?.detail}</span>}
+                  {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
+                    <div className="site-grid" aria-label="Candidate storefronts">
+                      {sites.map((site, index) => (
+                        <SiteChip key={site.domain} site={site} state={chipState(site.domain, index)} />
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -458,6 +543,56 @@ function SearchingView({ stage, query }: { stage: number; query: string }) {
         </div>
       </section>
     </main>
+  );
+}
+
+function ClarifyTiles({
+  questions,
+  answers,
+  onPick,
+  onSubmit,
+  onSkip,
+}: {
+  questions: ClarifyQuestion[];
+  answers: Record<string, string>;
+  onPick: (question: string, answer: string) => void;
+  onSubmit: () => void;
+  onSkip: () => void;
+}) {
+  const answeredCount = questions.filter((q) => answers[q.question]).length;
+  return (
+    <div className="clarify-tiles" aria-label="Clarifying questions">
+      <div className="clarify-head">
+        <span className="clarify-badge"><ChatCircleDots weight="fill" />A few quick questions</span>
+        <span className="clarify-progress">{answeredCount}/{questions.length}</span>
+      </div>
+      <div className="clarify-grid">
+        {questions.map((q) => (
+          <div className={`clarify-tile ${answers[q.question] ? "answered" : ""}`} key={q.id}>
+            <div className="clarify-question">{q.question}</div>
+            {q.hint && <div className="clarify-hint">{q.hint}</div>}
+            <div className="clarify-chips">
+              {q.chips.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  className={`clarify-chip ${answers[q.question] === chip ? "selected" : ""}`}
+                  onClick={() => onPick(q.question, chip)}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="clarify-actions">
+        <button className="text-link" type="button" onClick={onSkip}>Skip &amp; search anyway</button>
+        <button className="primary-button clarify-submit" type="button" onClick={onSubmit} disabled={answeredCount === 0}>
+          <MagnifyingGlass weight="bold" />Search with answers
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -521,6 +656,11 @@ function ResultsView({
   recording,
   transcribing,
   onDictate,
+  onVoice,
+  voiceAsking,
+  voiceLine,
+  voiceHeard,
+  voiceStatus,
   setOfferRef,
   onPrevious,
   onNext,
@@ -543,6 +683,11 @@ function ResultsView({
   recording: boolean;
   transcribing: boolean;
   onDictate: () => void;
+  onVoice: () => void;
+  voiceAsking: boolean;
+  voiceLine: string;
+  voiceHeard: string;
+  voiceStatus: string;
   setOfferRef: (offerId: string, node: HTMLElement | null) => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -561,7 +706,7 @@ function ResultsView({
         <button className="account-button" onClick={onAccount} aria-label="Open account"><User weight="bold" /></button>
       </header>
       <section className="results-intro">
-        <div><h1>Five best matches</h1><p>{intent?.summary}</p></div>
+        <div><h1>Your top {offers.length} matches</h1><p>{intent?.summary}</p></div>
         <div className="source-summary">
           <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers</span>
           <span>Multi-agent ranked</span>
@@ -622,6 +767,18 @@ function ResultsView({
             <span className="chat-context-label">Asking about <strong>{activeOffer.title}</strong></span>
           </div>
         )}
+        {voiceAsking && (
+          <div className="voice-ask-pill" aria-live="polite">
+            <span className="voice-ask-orb">
+              {voiceStatus === "thinking" ? <SpinnerGap className="spin" /> : voiceStatus === "listening" ? <Microphone weight="fill" /> : <Waveform weight="fill" />}
+            </span>
+            <span className="voice-ask-text">
+              {voiceLine && <strong>{voiceLine}</strong>}
+              {voiceHeard && <em>“{voiceHeard}”</em>}
+              {!voiceLine && !voiceHeard && <strong>Voice assistant on</strong>}
+            </span>
+          </div>
+        )}
         <SearchComposer
           compact
           value={command}
@@ -630,6 +787,8 @@ function ResultsView({
           recording={recording}
           transcribing={transcribing}
           onDictate={onDictate}
+          onVoice={onVoice}
+          voiceActive={voiceAsking}
         />
       </div>
       {purchase.kind !== "idle" && (
@@ -688,7 +847,12 @@ export default function Home() {
   const [activeId, setActiveId] = useState("");
   const [intent, setIntent] = useState<ShoppingIntent | null>(null);
   const [sources, setSources] = useState<SearchSources | null>(null);
-  const [stage, setStage] = useState(0);
+  const [stageState, setStageState] = useState<Record<string, StageLive>>({});
+  const [understanding, setUnderstanding] = useState("");
+  const [sites, setSites] = useState<CandidateSite[]>([]);
+  const [matched, setMatched] = useState<Record<string, number> | null>(null);
+  const [clarify, setClarify] = useState<ClarifyQuestion[]>([]);
+  const [clarifyAnswers, setClarifyAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
@@ -701,7 +865,6 @@ export default function Home() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const stageTimersRef = useRef<number[]>([]);
   const offerNodesRef = useRef<Map<string, HTMLElement>>(new Map());
 
   const activeOffer = offers.find((offer) => offer.offerId === activeId) ?? offers[0] ?? null;
@@ -769,7 +932,6 @@ export default function Home() {
   };
 
   useEffect(() => () => {
-    stageTimersRef.current.forEach(window.clearTimeout);
     recorderRef.current?.state === "recording" && recorderRef.current.stop();
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
@@ -823,48 +985,141 @@ export default function Home() {
     setView("home");
   };
 
-  const clearStageTimers = () => {
-    stageTimersRef.current.forEach(window.clearTimeout);
-    stageTimersRef.current = [];
-  };
-
-  const runSearch = async (requestedQuery: string) => {
+  const runSearch = async (requestedQuery: string, answers: ClarifyAnswer[] = []): Promise<RankedOffer[]> => {
     const text = requestedQuery.trim();
-    if (!text) return;
+    if (!text) return [];
     setError("");
     setChat([]);
+    setClarify([]);
+    setStageState({});
+    setSites([]);
+    setMatched(null);
+    setUnderstanding("");
     setView("searching");
-    setStage(0);
-    clearStageTimers();
-    stageTimersRef.current = [
-      window.setTimeout(() => setStage(1), 900),
-      window.setTimeout(() => setStage(2), 9000),
-      window.setTimeout(() => setStage(3), 13500),
-    ];
+
+    let gotClarify = false;
+    let gotOffers = false;
+    let finalOffers: RankedOffer[] = [];
+
+    const handle = (event: SearchEvent) => {
+      switch (event.type) {
+        case "stage":
+          setStageState((prev) => ({ ...prev, [event.id]: { status: event.status, detail: event.detail ?? prev[event.id]?.detail } }));
+          break;
+        case "reframe":
+          setUnderstanding(event.refined.understanding);
+          setIntent(event.refined);
+          break;
+        case "clarify":
+          gotClarify = true;
+          setClarify(event.questions);
+          setClarifyAnswers({});
+          break;
+        case "sites":
+          setSites(event.sites);
+          break;
+        case "matches":
+          setMatched(event.matched);
+          break;
+        case "offers":
+          gotOffers = true;
+          finalOffers = event.offers;
+          setOffers(event.offers);
+          setIntent(event.intent);
+          setSources(event.sources);
+          setActiveId(event.offers[0]?.offerId ?? "");
+          break;
+        case "warning":
+          setError(event.message);
+          break;
+        case "error":
+          setError(event.message);
+          break;
+        default:
+          break;
+      }
+    };
+
     try {
-      const data = await jsonRequest<{
-        offers: RankedOffer[];
-        intent: ShoppingIntent;
-        sources: SearchSources;
-        warning?: string;
-      }>("/api/discovery/search", { query: text, country: account?.profile?.country ?? "PL" });
-      clearStageTimers();
-      setStage(3);
-      setOffers(data.offers);
-      setIntent(data.intent);
-      setSources(data.sources);
-      setActiveId(data.offers[0]?.offerId ?? "");
-      setCommand("");
-      setView("results");
-      if (data.warning) setError(data.warning);
+      const response = await fetch("/api/discovery/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: text, country: account?.profile?.country ?? "PL", answers }),
+      });
+      if (!response.ok || !response.body) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error ?? `Search failed (${response.status})`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (line) handle(JSON.parse(line) as SearchEvent);
+        }
+      }
+
+      if (gotClarify) {
+        // Vague request — bounce back to the search bar with the question tiles.
+        setCommand("");
+        setView("home");
+      } else {
+        setCommand("");
+        setView("results");
+        if (!gotOffers) setError("No verified offers found. Try broader wording.");
+      }
+      return finalOffers;
     } catch (caught) {
-      clearStageTimers();
       setError(errorMessage(caught));
-      setOffers([]);
-      setIntent({ searchQuery: text, summary: text, maxPriceMinor: null, currency: "PLN", priorities: [] });
-      setSources(null);
-      setView("results");
+      if (gotClarify) {
+        setView("home");
+      } else {
+        setOffers([]);
+        setIntent({ searchQuery: text, summary: text, maxPriceMinor: null, currency: "PLN", priorities: [] });
+        setSources(null);
+        setView("results");
+      }
+      return finalOffers;
     }
+  };
+
+  // Voice agent runs the same pipeline (voice bypasses the typed clarify tiles —
+  // it collects answers by speech instead), then hands back a spoken summary.
+  const voiceSearch = async (voiceQuery: string, answers: ClarifyAnswer[]): Promise<string> => {
+    setQuery(voiceQuery);
+    const list = await runSearch(voiceQuery, answers.length ? answers : [{ question: "preferences", answer: "no preference" }]);
+    if (!list.length) return "I couldn't find any verified offers. Try describing it a little differently.";
+    try {
+      const data = await jsonRequest<{ say: string }>("/api/voice/summary", { offers: list.slice(0, 5), intent: voiceQuery });
+      if (data.say) return data.say;
+    } catch {
+      // Fall through to a simple spoken recap.
+    }
+    const top = list[0];
+    return `Here's what I found. My top pick is the ${top.title} from ${top.seller.name}, at ${money(top.price.amountMinor, top.price.currency)}. Your results are on the screen.`;
+  };
+
+  const voice = useVoiceAgent({ country: account?.profile?.country ?? "PL", onSearch: voiceSearch });
+
+  const pickClarifyAnswer = (question: string, answer: string) => {
+    setClarifyAnswers((prev) => ({ ...prev, [question]: prev[question] === answer ? "" : answer }));
+  };
+
+  const submitClarifyAnswers = () => {
+    const answers = clarify
+      .map((q) => ({ question: q.question, answer: clarifyAnswers[q.question] }))
+      .filter((a): a is ClarifyAnswer => Boolean(a.answer));
+    void runSearch(query, answers.length ? answers : [{ question: "preferences", answer: "no preference" }]);
+  };
+
+  const skipClarify = () => {
+    void runSearch(query, [{ question: "preferences", answer: "search with best guess" }]);
   };
 
   const finishRecording = async (target: "query" | "command", blob: Blob) => {
@@ -1024,15 +1279,18 @@ export default function Home() {
     <>
       {view === "details" && <DetailsOnboarding initial={account.profile ?? blankProfile} busy={busy} error={error} onSubmit={(profile) => void saveProfile(profile)} />}
       {view === "payment" && <PaymentOnboarding account={account} busy={busy} error={error} onBack={() => setView("details")} onConnect={() => void connectPayment()} onPreview={previewApp} />}
-      {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} />}
-      {view === "searching" && <SearchingView stage={stage} query={query} />}
-      {view === "results" && <ResultsView offers={offers} activeOffer={activeOffer} intent={intent} sources={sources} command={command} setCommand={setCommand} onCommand={() => void executeCommand()} onNewSearch={() => setView("home")} onAccount={() => setAccountOpen(true)} recording={recordingTarget === "command"} transcribing={transcribing} onDictate={() => void toggleDictation("command")} setOfferRef={setOfferRef} onPrevious={() => moveOffer(-1)} onNext={() => moveOffer(1)} purchase={purchase} paymentLabel={account?.payment.connected ? `${account.payment.brand ?? "Card"} •••• ${account.payment.last4 ?? "••••"}` : undefined} confirmPurchase={() => void confirmPurchase()} dismissPurchase={() => {
+      {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} onVoice={() => void voice.start()} clarify={clarify} clarifyAnswers={clarifyAnswers} onPickAnswer={pickClarifyAnswer} onSubmitAnswers={submitClarifyAnswers} onSkipClarify={skipClarify} />}
+      {view === "searching" && <SearchingView query={query} understanding={understanding} stages={stageState} sites={sites} matched={matched} />}
+      {view === "results" && <ResultsView offers={offers} activeOffer={activeOffer} intent={intent} sources={sources} command={command} setCommand={setCommand} onCommand={() => void executeCommand()} onNewSearch={() => { setClarify([]); setError(""); setView("home"); }} onAccount={() => setAccountOpen(true)} recording={recordingTarget === "command"} transcribing={transcribing} onDictate={() => void toggleDictation("command")} onVoice={() => { if (voice.mode === "ask") voice.stop(); else void voice.startAsk(() => ({ offers, activeOfferId: activeOffer?.offerId ?? "" })); }} voiceAsking={voice.active && voice.mode === "ask"} voiceLine={voice.caption} voiceHeard={voice.heard} voiceStatus={voice.status} setOfferRef={setOfferRef} onPrevious={() => moveOffer(-1)} onNext={() => moveOffer(1)} purchase={purchase} paymentLabel={account?.payment.connected ? `${account.payment.brand ?? "Card"} •••• ${account.payment.last4 ?? "••••"}` : undefined} confirmPurchase={() => void confirmPurchase()} dismissPurchase={() => {
         const wasDone = purchase.kind === "done";
         setPurchase({ kind: "idle" });
         if (wasDone) { setChat([]); setCommand(""); setView("home"); }
       }} chat={chat} asking={asking} />}
       {error && ["home", "results"].includes(view) && <div className="global-error" role="status"><WarningCircle weight="fill" /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><X weight="bold" /></button></div>}
       {accountOpen && <AccountSheet account={account} onClose={() => setAccountOpen(false)} onConnectPayment={() => { setAccountOpen(false); setView("payment"); }} onEdit={() => { setAccountOpen(false); setView("details"); }} onSignOut={() => void signOut()} />}
+      {voice.active && !voice.overlayHidden && (
+        <VoiceOverlay status={voice.status} caption={voice.caption} heard={voice.heard} level={voice.level} error={voice.error} onStop={voice.stop} />
+      )}
     </>
   );
 }

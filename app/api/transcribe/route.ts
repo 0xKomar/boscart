@@ -14,6 +14,7 @@ export async function POST(request: Request) {
   const form = new FormData();
   form.append("file", audio, audio.name || "dictation.webm");
   form.append("model", "gpt-4o-mini-transcribe");
+  form.append("language", "en");
   const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}` },

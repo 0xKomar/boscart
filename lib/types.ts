@@ -91,6 +91,47 @@ export type ShoppingIntent = {
   priorities: string[];
 };
 
+// Agent 1 output — the reframed request plus whether it is specific enough to
+// search, or needs a clarifying round with the buyer first.
+export type RefinedIntent = ShoppingIntent & {
+  readyForSearch: boolean;
+  understanding: string;
+};
+
+// Agent 2 output — clarifying questions surfaced as tiles above the search bar.
+export type ClarifyQuestion = {
+  id: string;
+  question: string;
+  hint: string;
+  chips: string[];
+};
+
+export type ClarifyAnswer = { question: string; answer: string };
+
+// Agent 3 output — the candidate storefronts the discovery agents will scan.
+export type CandidateSite = { domain: string; reason: string; category: string };
+
+// A single line emitted by the streaming discovery pipeline. The UI renders the
+// search animation and clarify tiles directly from this event stream.
+export type SearchEvent =
+  | { type: "stage"; id: string; status: "active" | "done"; detail?: string }
+  | { type: "reframe"; refined: RefinedIntent }
+  | { type: "clarify"; questions: ClarifyQuestion[] }
+  | { type: "sites"; sites: CandidateSite[] }
+  | { type: "matches"; matched: Record<string, number> }
+  | { type: "offers"; offers: RankedOffer[]; intent: ShoppingIntent; sources: SearchSources }
+  | { type: "warning"; message: string }
+  | { type: "error"; message: string }
+  | { type: "done" };
+
+export type SearchSources = {
+  shopify: number;
+  googleShopping: number;
+  onlineAgent: number;
+  sitesScanned: number;
+  model: string;
+};
+
 export type PurchaseApproval = {
   approvalId: string;
   status: "awaiting_approval" | "approved" | "user_action_required" | "completed" | "expired";
