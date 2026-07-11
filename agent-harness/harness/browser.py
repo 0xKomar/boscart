@@ -31,6 +31,13 @@ class Browser:
             args = [] if self.engine == "firefox" else ["--no-sandbox", "--disable-dev-shm-usage"]
             self.browser = launcher.launch(headless=self.headless, args=args)
             self.page = self.browser.new_page()
+        # Wider desktop viewport so heavy PL e-commerce layouts (price rail, etc.)
+        # are fully captured in screenshots. 16:9 to match the preview panel.
+        with contextlib.suppress(Exception):
+            self.page.set_viewport_size({
+                "width": int(os.getenv("VIEWPORT_W", "1536")),
+                "height": int(os.getenv("VIEWPORT_H", "864")),
+            })
         self.page.set_default_timeout(20000)
         # auto-accept JS dialogs (e.g. a demo store's "Product added" alert) so an
         # unhandled dialog can't block the loop

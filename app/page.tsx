@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowsIn,
+  ArrowsOut,
   ChatCircleDots,
   Check,
   CreditCard,
@@ -31,8 +33,9 @@ type SearchSources = { shopify: number; googleShopping: number; onlineAgent: num
 type PurchaseState =
   | { kind: "idle" }
   | { kind: "confirm"; offer: RankedOffer; command: string }
-  | { kind: "working"; message: string }
+  | { kind: "working"; message: string; frame?: string; live?: boolean }
   | { kind: "done"; reference: string; mode: string; title?: string }
+  | { kind: "handoff"; title: string; seller: string; message: string; productUrl: string }
   | { kind: "blocked"; message: string; code?: string };
 
 type ChatMessage = { id: string; role: "user" | "assistant"; text: string; offerTitle?: string };
@@ -555,6 +558,7 @@ function ResultsView({
   chat: ChatMessage[];
   asking: boolean;
 }) {
+  const [previewMode, setPreviewMode] = useState<"dock" | "full" | "hidden">("dock");
   return (
     <main className="results-shell">
       <header className="results-header">
@@ -635,7 +639,7 @@ function ResultsView({
           onDictate={onDictate}
         />
       </div>
-      {purchase.kind !== "idle" && (
+      {purchase.kind !== "idle" && !(purchase.kind === "working" && purchase.live) && (
         <div className="purchase-backdrop" role="presentation">
           <section className={`purchase-sheet ${purchase.kind}`} role="dialog" aria-modal="true" aria-label="Purchase status">
             {purchase.kind !== "working" && <button className="close-sheet" onClick={dismissPurchase} aria-label="Close"><X weight="bold" /></button>}
@@ -647,18 +651,40 @@ function ResultsView({
                 <span><small>Seller</small><strong>{purchase.offer.seller.name}</strong></span>
                 <span><small>Item price</small><strong>{money(purchase.offer.price.amountMinor, purchase.offer.price.currency)}</strong></span>
                 <span><small>Quantity</small><strong>1</strong></span>
-                <span><small>Payment</small><strong>{paymentLabel ?? "No card connected"}</strong></span>
+                <span><small>{purchase.offer.source === "demo" ? "Payment" : "Checkout"}</small><strong>{purchase.offer.source === "demo" ? (paymentLabel ?? "No card connected") : purchase.offer.seller.domain}</strong></span>
               </div>
-              <small>Price, stock, and payment capability are refreshed after confirmation. No charge is created when delegated payment is unavailable.</small>
+              <small>{purchase.offer.source === "demo"
+                ? "Price, stock, and payment capability are refreshed after confirmation. No charge is created when delegated payment is unavailable."
+                : "Boscart opens the store, fills your saved delivery details, and reaches the payment page. It stops before final payment for you to approve — no card is entered."}</small>
               <div className="purchase-actions">
                 <button className="secondary-button" onClick={dismissPurchase}>Cancel</button>
-                <button className="primary-button" onClick={confirmPurchase}>Confirm autopay</button>
+                <button className="primary-button" onClick={confirmPurchase}>{purchase.offer.source === "demo" ? "Confirm autopay" : "Buy with agent"}</button>
               </div>
             </>}
             {purchase.kind === "working" && <><SpinnerGap className="purchase-spinner spin" /><h2>Securing this purchase</h2><p>{purchase.message}</p><div className="purchase-progress" aria-hidden="true"><span /></div></>}
-            {purchase.kind === "done" && <><span className="purchase-success"><Check weight="bold" /></span><h2>Order confirmed</h2>{purchase.title && <p>{purchase.title}</p>}<p className="purchase-reference">Reference: {purchase.reference}</p><small>{purchase.mode === "stripe_test" ? "Stripe test payment and test fulfillment" : purchase.mode === "demo_simulated" ? "Simulated demo order — no card charged, nothing shipped" : "Provider-confirmed order"}</small><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></>}
+            {purchase.kind === "done" && <><span className="purchase-success"><Check weight="bold" /></span><h2>Order confirmed</h2>{purchase.title && <p>{purchase.title}</p>}<p className="purchase-reference">Reference: {purchase.reference}</p><small>{purchase.mode === "stripe_test" ? "Stripe test payment and test fulfillment" : purchase.mode === "demo_simulated" ? "Simulated demo order — no card charged, nothing shipped" : purchase.mode === "browser_agent" ? "Checkout completed on the store by the browser agent" : "Provider-confirmed order"}</small><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></>}
             {purchase.kind === "blocked" && <><span className="purchase-blocked"><WarningCircle weight="fill" /></span><h2>Autopay unavailable</h2><p>{purchase.message}</p><small>No payment was created.</small></>}
+            {purchase.kind === "handoff" && <><span className="purchase-confirm"><ShieldCheck weight="duotone" /></span><h2>Checkout ready at {purchase.seller}</h2>{purchase.title && <p>{purchase.title}</p>}<small>{purchase.message}</small><div className="purchase-actions"><a className="secondary-button" href={purchase.productUrl} target="_blank" rel="noreferrer">Open store</a><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></div></>}
           </section>
+        </div>
+      )}
+      {purchase.kind === "working" && purchase.live && previewMode === "hidden" && (
+        <button className="preview-launcher" onClick={() => setPreviewMode("dock")}><SpinnerGap className="spin" /><span>Show checkout</span></button>
+      )}
+      {purchase.kind === "working" && purchase.live && previewMode !== "hidden" && (
+        <div className={`preview-dock ${previewMode === "full" ? "full" : ""}`} role="status" aria-live="polite">
+          <div className="preview-dock-head">
+            <SpinnerGap className="spin" />
+            <strong>Agent checkout</strong>
+            {previewMode === "full"
+              ? <button className="preview-dock-btn" onClick={() => setPreviewMode("dock")} aria-label="Exit full screen"><ArrowsIn weight="bold" /></button>
+              : <button className="preview-dock-btn" onClick={() => setPreviewMode("full")} aria-label="Full screen"><ArrowsOut weight="bold" /></button>}
+            <button className="preview-dock-btn" onClick={() => setPreviewMode("hidden")} aria-label="Hide preview">–</button>
+          </div>
+          {purchase.frame
+            ? <img className="preview-dock-img" src={purchase.frame} alt="Live checkout preview" />
+            : <div className="preview-dock-loading"><SpinnerGap className="spin" /><span>Opening the store…</span></div>}
+          <div className="preview-dock-caption">{purchase.message}</div>
         </div>
       )}
     </main>
@@ -973,6 +999,14 @@ export default function Home() {
   const confirmPurchase = async () => {
     if (purchase.kind !== "confirm") return;
     const { offer, command: approvedCommand } = purchase;
+    // The user approved the buy. For any real store offer, run the Camoufox
+    // browser agent (agent-harness/) on the selected item's own store page and
+    // check out with the user's saved details. Only the app's own demo inventory
+    // (placeholder example.com URLs) uses the Stripe-test API path below.
+    if (offer.source !== "demo") {
+      await runBrowserCheckout(offer);
+      return;
+    }
     // Stage the working animation so the checkout visibly progresses before the
     // confirmation lands, even when the (demo) backend resolves instantly.
     const steps = [
@@ -1010,6 +1044,67 @@ export default function Home() {
     }
   };
 
+  // Automatic checkout on the merchant's own site via the Python browser agent.
+  const runBrowserCheckout = async (offer: RankedOffer) => {
+    const runId = crypto.randomUUID();
+    const stages = [
+      `Opening ${offer.seller.name}`,
+      "Adding the item to the cart",
+      "Filling your delivery details",
+      "Reaching the payment page",
+    ];
+    setPurchase({ kind: "working", message: stages[0], live: true });
+    const timers = stages.slice(1).map((message, index) =>
+      window.setTimeout(() => {
+        setPurchase((prev) => (prev.kind === "working" ? { ...prev, message } : prev));
+      }, (index + 1) * 8000),
+    );
+    // Live preview: poll the per-step screenshots the harness writes to runs/<runId>.
+    const poll = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/purchase/browser-agent/frames?id=${runId}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { frame?: string | null };
+        if (data.frame) setPurchase((prev) => (prev.kind === "working" ? { ...prev, frame: data.frame! } : prev));
+      } catch {
+        /* ignore poll errors */
+      }
+    }, 1200);
+    const stop = () => {
+      timers.forEach(window.clearTimeout);
+      window.clearInterval(poll);
+    };
+    try {
+      const result = await jsonRequest<{
+        status: string;
+        outcome: string;
+        reachedCheckout: boolean;
+        reason: string;
+        productUrl: string;
+        artifactsDir: string | null;
+      }>("/api/purchase/browser-agent", {
+        url: offer.productUrl,
+        productId: offer.productId,
+        title: offer.title,
+        runId,
+        maxSteps: 40,
+        timeoutMs: 240000,
+      });
+      stop();
+      if (result.outcome === "done") {
+        setPurchase({ kind: "done", reference: `AGENT-${runId.slice(0, 8).toUpperCase()}`, mode: "browser_agent", title: offer.title });
+      } else if (result.reachedCheckout) {
+        setPurchase({ kind: "handoff", title: offer.title, seller: offer.seller.name, message: result.reason, productUrl: result.productUrl });
+      } else {
+        setPurchase({ kind: "blocked", message: result.reason || "The browser agent could not complete checkout.", code: result.outcome });
+      }
+    } catch (caught) {
+      stop();
+      const withCode = caught as Error & { code?: string };
+      setPurchase({ kind: "blocked", message: errorMessage(caught), code: withCode.code });
+    }
+  };
+
   const setOfferRef = (offerId: string, node: HTMLElement | null) => {
     if (node) offerNodesRef.current.set(offerId, node);
     else offerNodesRef.current.delete(offerId);
@@ -1030,7 +1125,7 @@ export default function Home() {
       {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} />}
       {view === "searching" && <SearchingView stage={stage} query={query} />}
       {view === "results" && <ResultsView offers={offers} activeOffer={activeOffer} intent={intent} sources={sources} command={command} setCommand={setCommand} onCommand={() => void executeCommand()} onNewSearch={() => setView("home")} onAccount={() => setAccountOpen(true)} recording={recordingTarget === "command"} transcribing={transcribing} onDictate={() => void toggleDictation("command")} setOfferRef={setOfferRef} onPrevious={() => moveOffer(-1)} onNext={() => moveOffer(1)} purchase={purchase} paymentLabel={account?.payment.connected ? `${account.payment.brand ?? "Card"} •••• ${account.payment.last4 ?? "••••"}` : undefined} confirmPurchase={() => void confirmPurchase()} dismissPurchase={() => {
-        const wasDone = purchase.kind === "done";
+        const wasDone = purchase.kind === "done" || purchase.kind === "handoff";
         setPurchase({ kind: "idle" });
         if (wasDone) { setChat([]); setCommand(""); setView("home"); }
       }} chat={chat} asking={asking} />}

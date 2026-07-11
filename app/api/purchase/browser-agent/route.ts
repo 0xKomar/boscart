@@ -32,7 +32,11 @@ export async function POST(request: Request) {
     headless?: boolean;
     maxSteps?: number;
     timeoutMs?: number;
+    runId?: string;
   };
+
+  const runId =
+    typeof body.runId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.runId) ? body.runId : undefined;
 
   let url = typeof body.url === "string" ? body.url.trim() : "";
   let title = typeof body.title === "string" ? body.title : "";
@@ -70,9 +74,12 @@ export async function POST(request: Request) {
         : undefined),
     buyer: buyerFromProfile(account.profile),
     stopBeforePay: body.stopBeforePay ?? true,
-    headless: body.headless ?? true,
+    // BROWSER_AGENT_HEADFUL=true opens a visible Camoufox window so you can watch
+    // the checkout locally; otherwise it runs headless (backend default).
+    headless: process.env.BROWSER_AGENT_HEADFUL === "true" ? false : (body.headless ?? true),
     maxSteps: typeof body.maxSteps === "number" ? body.maxSteps : undefined,
     timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+    runId,
   });
 
   const reachedCheckout = result.outcome === "done" || result.outcome === "handoff";

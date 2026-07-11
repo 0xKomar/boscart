@@ -35,6 +35,7 @@ def load_target(args):
             "stop_before_pay": args.stop_before_pay,
             "max_steps": args.max_steps,
             "login_domain": None,
+            "run_id": args.run_id,
         }
     with open("targets.yaml") as f:
         targets = yaml.safe_load(f)["targets"]
@@ -63,7 +64,7 @@ def run(target, engine=None):
                       reason="Merchant advertises an agent-commerce protocol; the payments rail handles this, not the browser.")
         return result
 
-    runs_dir = os.path.join("runs", f"{target['name']}-{int(time.time())}")
+    runs_dir = os.path.join("runs", target.get("run_id") or f"{target['name']}-{int(time.time())}")
     os.makedirs(runs_dir, exist_ok=True)
     result["artifacts_dir"] = runs_dir
 
@@ -168,6 +169,8 @@ def main():
     ap.add_argument("--stop-before-pay", action="store_true")
     ap.add_argument("--max-steps", type=int, default=40)
     ap.add_argument("--engine", choices=["camoufox", "chromium", "firefox"])
+    ap.add_argument("--run-id", dest="run_id",
+                    help="fixed name for the runs/<id> artifacts dir (lets a backend stream the live preview)")
     ap.add_argument("--json", action="store_true",
                     help="emit a machine-readable __HARNESS_RESULT__ line for a calling backend")
     args = ap.parse_args()

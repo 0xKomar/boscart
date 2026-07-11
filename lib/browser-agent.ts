@@ -47,6 +47,8 @@ export type RunBrowserAgentOptions = {
   engine?: "camoufox" | "chromium" | "firefox";
   maxSteps?: number;
   timeoutMs?: number;
+  /** Fixed artifacts dir name (runs/<runId>) so a caller can stream the preview. */
+  runId?: string;
 };
 
 export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAgentResult> {
@@ -59,12 +61,14 @@ export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAg
     engine,
     maxSteps = 40,
     timeoutMs = 180_000,
+    runId,
   } = opts;
 
   const args = ["runner.py", "--url", url, "--json", "--max-steps", String(maxSteps)];
   if (goal) args.push("--goal", goal);
   if (stopBeforePay) args.push("--stop-before-pay");
   if (engine) args.push("--engine", engine);
+  if (runId) args.push("--run-id", runId);
 
   const env = { ...process.env };
   env.HEADLESS = headless ? "1" : "0";
