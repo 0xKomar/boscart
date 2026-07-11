@@ -34,7 +34,10 @@ export async function searchGoogleShopping(query: string, country = "PL"): Promi
     gl: country.toLowerCase(),
     hl: "en",
   });
-  const response = await fetch(`https://serpapi.com/search.json?${params}`, { cache: "no-store" });
+  const response = await fetch(`https://serpapi.com/search.json?${params}`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
   const payload = (await response.json()) as SerpPayload;
   if (!response.ok || payload.error) throw new Error(payload.error ?? "Google Shopping search failed");
   const currency = country === "PL" ? "PLN" : "USD";
