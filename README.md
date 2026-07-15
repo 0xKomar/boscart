@@ -7,15 +7,14 @@ Parcel is a mobile-first shopping agent prototype. It onboards delivery details 
 - OpenAI structured intent extraction and offer ranking
 - OpenAI audio transcription with no talking voice agent
 - Shopify Global Catalog discovery when enabled
-- Google Shopping discovery through optional SerpAPI
-- OpenAI web-search fallback when SerpAPI is absent
+- OpenAI web search for live online-store discovery
 - Stripe-hosted card setup; raw card data never enters Parcel
 - Fresh server-side offer checks and exact purchase-command validation
 - Autonomous Stripe test payments for app-owned demo inventory only
 
 ## Important payment boundary
 
-A Stripe PaymentMethod belongs to this app's Stripe merchant account. It cannot pay an unrelated Shopify or Google Shopping merchant. Charging that card in Parcel would transfer money to Parcel without purchasing or fulfilling the external product.
+A Stripe PaymentMethod belongs to this app's Stripe merchant account. It cannot pay an unrelated external merchant. Charging that card in Parcel would transfer money to Parcel without purchasing or fulfilling the external product.
 
 Real invisible cross-merchant purchase requires a merchant-compatible delegated payment credential and checkout API, such as an approved Shop Pay buyer token/UCP integration or a compatible Stripe Shared Payment Token seller integration. Until those platform permissions exist, Parcel blocks external autopay and states that no payment was created. It never fakes an order confirmation.
 
@@ -31,24 +30,15 @@ Set these values directly in `.env.local`. Do not paste secrets into chat, sourc
 
 ### OpenAI
 
-Required for AI ranking, web fallback, and dictation.
+Required for AI ranking, live web search, and dictation.
 
 1. Create a key at https://platform.openai.com/api-keys
 2. Set `OPENAI_API_KEY`
-3. Keep `OPENAI_SHOPPING_MODEL=gpt-5.6-luna`, or select another current Responses API model
+3. Keep `OPENAI_SHOPPING_MODEL=gpt-5.4-mini`, or select another Responses API model with web-search support
 
 ### Shopify
 
 Set `SHOPIFY_ENABLE_LIVE=true`. Global Catalog discovery uses the configured UCP agent profile and does not use a Shopify Admin API secret. A Shopify app secret such as `shpss_...` is not a buyer payment credential and should not be placed here.
-
-### Google Shopping
-
-Google does not provide a general public consumer-shopping search key through Merchant API. Parcel supports SerpAPI as an optional Google Shopping source:
-
-1. Create a key at https://serpapi.com/manage-api-key
-2. Set `SERPAPI_API_KEY`
-
-If omitted, OpenAI web search supplies the online-store source.
 
 ### Stripe
 

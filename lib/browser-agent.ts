@@ -9,6 +9,7 @@
 // stops before the final pay step by default: we reach the order-review page
 // and hand off, we never type card numbers into an unrelated merchant.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 export type BrowserAgentOutcome =
@@ -33,8 +34,13 @@ export type BrowserAgentResult = {
 export type BrowserBuyer = Record<string, string>;
 
 const HARNESS_DIR = path.join(process.cwd(), "agent-harness");
-const PYTHON = process.env.HARNESS_PYTHON || "python3";
 const RESULT_MARKER = "__HARNESS_RESULT__ ";
+
+function pythonCommand() {
+  if (process.env.HARNESS_PYTHON) return process.env.HARNESS_PYTHON;
+  const localPython = path.join(HARNESS_DIR, ".venv", "bin", "python");
+  return existsSync(localPython) ? localPython : "python3";
+}
 
 export type RunBrowserAgentOptions = {
   url: string;
@@ -75,11 +81,12 @@ export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAg
   if (buyer && Object.keys(buyer).length) env.HARNESS_BUYER_JSON = JSON.stringify(buyer);
 
   return new Promise<BrowserAgentResult>((resolve) => {
+    const python = pythonCommand();
     let stdout = "";
     let stderr = "";
     let settled = false;
 
-    const child = spawn(PYTHON, args, { cwd: HARNESS_DIR, env });
+    const child = spawn(python, args, { cwd: HARNESS_DIR, env });
 
     const finish = (result: BrowserAgentResult) => {
       if (settled) return;
@@ -106,7 +113,7 @@ export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAg
     child.on("error", (err) =>
       finish({
         outcome: "error",
-        reason: `Failed to start browser agent (${PYTHON}): ${err.message}`,
+        reason: `Failed to start browser agent (${python}): ${err.message}`,
         steps: 0,
         url,
         artifactsDir: null,

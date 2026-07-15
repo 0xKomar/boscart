@@ -127,7 +127,6 @@ export function snapshot(account: AccountRecord | null): AccountSnapshot {
       stripeMode: stripeMode() ?? "none",
       autonomousTestPurchase: Boolean(testMode && process.env.ENABLE_STRIPE_TEST_PURCHASES === "true"),
       delegatedCheckout: false,
-      googleShopping: Boolean(process.env.SERPAPI_API_KEY),
       onlineSearch: Boolean(process.env.OPENAI_API_KEY),
     },
   };

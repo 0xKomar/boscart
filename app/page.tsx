@@ -425,14 +425,17 @@ function HomeView({
   onSkipClarify: () => void;
 }) {
   const clarifying = clarify.length > 0;
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const [greeting, setGreeting] = useState("Hello");
+  useEffect(() => {
+    const hour = new Date().getHours();
+    setGreeting(hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
+  }, []);
   const firstName = account.profile?.fullName?.trim().split(/\s+/)[0] || "there";
-  const remembered = account.memory.recentPurchases[0] ?? account.memory.recentSearches[0];
+  const rememberedSearch = account.memory.recentSearches[0];
   const memoryLine = account.memory.recentPurchases[0]
-    ? `I remember you recently chose ${account.memory.recentPurchases[0]}. I’ll keep that context in mind.`
-    : remembered
-      ? `Last time you were looking for ${remembered}. I’ll use your saved preferences as extra context.`
+    ? null
+    : rememberedSearch
+      ? `Last time you were looking for ${rememberedSearch}. I’ll use your saved preferences as extra context.`
       : "As we shop together, I’ll remember your searches and purchases to make future suggestions more personal.";
   return (
     <main className="home-shell">
@@ -445,7 +448,9 @@ function HomeView({
       </header>
       <section className="search-hero">
         <h1>{clarifying ? "Help me narrow it down" : `${greeting}, ${firstName}`}</h1>
-        <p>{clarifying ? "Tap what fits, then search — or skip and I’ll use my best guess." : memoryLine}</p>
+        {(clarifying || memoryLine) && (
+          <p>{clarifying ? "Tap what fits, then search — or skip and I’ll use my best guess." : memoryLine}</p>
+        )}
         {clarifying && (
           <ClarifyTiles
             questions={clarify}
@@ -516,6 +521,9 @@ function SearchingView({
     return index < sweep ? "scanning" : "waiting";
   };
 
+  const completedStages = PIPELINE.filter((item) => stages[item.id]?.status === "done").length;
+  const activeStage = PIPELINE.find((item) => stages[item.id]?.status === "active");
+
   return (
     <main className="searching-shell">
       <header className="app-header"><Brand /><span className="secure-label"><ShieldCheck />Protected search</span></header>
@@ -523,28 +531,38 @@ function SearchingView({
         <div className="search-orbit"><MagnifyingGlass weight="bold" /><span /></div>
         <h1>Running your search agents</h1>
         <p className="searching-query">{understanding || query}</p>
-        <div className="stage-list" aria-live="polite">
-          {PIPELINE.map((item) => {
-            const live = stages[item.id]?.status ?? "pending";
-            return (
-              <div className={`stage-item ${live === "done" ? "done" : live === "active" ? "active" : ""}`} key={item.id}>
-                <span className="stage-status">
-                  {live === "done" ? <Check weight="bold" /> : live === "active" ? <SpinnerGap className="spin" /> : <span className="stage-pending-dot" />}
-                </span>
-                <div className="stage-body">
-                  <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
-                  {stages[item.id]?.detail && <span className="stage-substep">{stages[item.id]?.detail}</span>}
-                  {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
-                    <div className="site-grid" aria-label="Candidate storefronts">
-                      {sites.map((site, index) => (
-                        <SiteChip key={site.domain} site={site} state={chipState(site.domain, index)} />
-                      ))}
-                    </div>
-                  )}
+        <div className="pipeline-card">
+          <div className="pipeline-head">
+            <span className="pipeline-badge"><Sparkle weight="fill" />Search progress</span>
+            <span className="pipeline-progress">{completedStages}/{PIPELINE.length}</span>
+          </div>
+          <div className="pipeline-now" aria-live="polite">
+            <span className="pipeline-now-dot" />
+            <span>{activeStage?.label ?? (completedStages === PIPELINE.length ? "Search complete" : "Preparing your search")}</span>
+          </div>
+          <div className="stage-list">
+            {PIPELINE.map((item) => {
+              const live = stages[item.id]?.status ?? "pending";
+              return (
+                <div className={`stage-item ${live === "done" ? "done" : live === "active" ? "active" : ""}`} key={item.id}>
+                  <span className="stage-status">
+                    {live === "done" ? <Check weight="bold" /> : live === "active" ? <SpinnerGap className="spin" /> : <span className="stage-pending-dot" />}
+                  </span>
+                  <div className="stage-body">
+                    <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
+                    {stages[item.id]?.detail && <span className="stage-substep">{stages[item.id]?.detail}</span>}
+                    {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
+                      <div className="site-grid" aria-label="Candidate storefronts">
+                        {sites.map((site, index) => (
+                          <SiteChip key={site.domain} site={site} state={chipState(site.domain, index)} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </section>
     </main>
@@ -620,7 +638,7 @@ function OfferCard({ offer, active, setRef }: { offer: RankedOffer; active: bool
       </div>
       <div className="product-copy">
         <div className="product-source">
-          <span>{offer.source === "shopify_ucp" ? "Shopify" : offer.source === "google_shopping" ? "Google Shopping" : "Online store"}</span>
+          <span>{offer.source === "shopify_ucp" ? "Shopify" : "Online store"}</span>
           <span>{offer.matchScore}% match</span>
         </div>
         <h2>{offer.title}</h2>
@@ -751,7 +769,7 @@ function ResultsView({
       <section className="results-intro">
         <div><h1>Best {offers.length} matches</h1><p>{intent?.summary}</p></div>
         <div className="source-summary">
-          <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers</span>
+          <span>{sources?.onlineAgent ?? 0} web offers</span>
           <span>Multi-agent ranked</span>
           <span>Accuracy audited</span>
         </div>

@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 // Fallback checkout for merchants that do NOT expose delegated agentic payment
-// (Google Shopping, arbitrary web offers, non-demo Shopify). Instead of failing,
+// (arbitrary web offers or non-demo Shopify). Instead of failing,
 // we open the merchant's own product link with the browser harness, fill the
 // logged-in buyer's data, and reach the order-review / payment page.
 export async function POST(request: Request) {
@@ -80,14 +80,18 @@ export async function POST(request: Request) {
     // Chromium enables the CDP screencast (embedded live video); override with
     // BROWSER_AGENT_ENGINE=camoufox for maximum stealth (no live video then).
     engine: (process.env.BROWSER_AGENT_ENGINE ?? "chromium") as "camoufox" | "chromium" | "firefox",
-    maxSteps: typeof body.maxSteps === "number" ? body.maxSteps : undefined,
-    timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+    maxSteps:
+      typeof body.maxSteps === "number" && Number.isFinite(body.maxSteps)
+        ? Math.max(1, Math.min(80, Math.trunc(body.maxSteps)))
+        : undefined,
+    timeoutMs:
+      typeof body.timeoutMs === "number" && Number.isFinite(body.timeoutMs)
+        ? Math.max(10_000, Math.min(300_000, Math.trunc(body.timeoutMs)))
+        : undefined,
     runId,
   });
 
   const reachedCheckout = result.outcome === "done" || result.outcome === "handoff";
-  const httpStatus = result.outcome === "error" || result.outcome === "timeout" ? 502 : 200;
-
   return NextResponse.json(
     {
       mode: "browser_agent",
@@ -100,6 +104,8 @@ export async function POST(request: Request) {
       productUrl: result.url,
       artifactsDir: result.artifactsDir,
     },
-    { status: httpStatus },
+    // Harness failures are job outcomes, not a broken HTTP gateway. Keep the
+    // endpoint contract stable so the client can render reason/retry state.
+    { status: 200 },
   );
 }

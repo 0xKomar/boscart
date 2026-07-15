@@ -43,7 +43,6 @@ export type AccountSnapshot = {
     stripeMode: "test" | "live" | "none";
     autonomousTestPurchase: boolean;
     delegatedCheckout: boolean;
-    googleShopping: boolean;
     onlineSearch: boolean;
   };
 };
@@ -72,7 +71,7 @@ export type Offer = {
   selectedOptions: SelectedOption[];
   productUrl: string;
   checkoutUrl?: string;
-  source: "shopify_ucp" | "demo" | "google_shopping" | "openai_web";
+  source: "shopify_ucp" | "demo" | "openai_web";
   checkoutMode: "agentic_ready" | "external";
   fetchedAt: string;
 };
@@ -133,7 +132,6 @@ export type SearchEvent =
 
 export type SearchSources = {
   shopify: number;
-  googleShopping: number;
   onlineAgent: number;
   sitesScanned: number;
   model: string;

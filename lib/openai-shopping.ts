@@ -19,7 +19,10 @@ type OpenAIResponse = {
   error?: { message?: string; code?: string };
 };
 
-const shoppingModel = process.env.OPENAI_SHOPPING_MODEL ?? "gpt-5.6-luna";
+// Use a broadly available, web-search-capable model by default. The previous
+// preview-tier default could reject otherwise valid API keys that did not have
+// access to that model, which the discovery route then hid behind demo offers.
+const shoppingModel = process.env.OPENAI_SHOPPING_MODEL ?? "gpt-5.4-mini";
 const embeddingModel = process.env.OPENAI_EMBEDDING_MODEL ?? "text-embedding-3-small";
 
 function outputText(response: OpenAIResponse) {
@@ -438,7 +441,7 @@ export async function searchOpenWeb(intent: ShoppingIntent, country: string, sit
         },
       },
     },
-  }, { attempts: 1, timeoutMs: 25_000 });
+  }, { attempts: 2, timeoutMs: 30_000 });
 
   return result.offers.flatMap((item, index) => {
     const productUrl = safeHttps(item.productUrl);

@@ -177,7 +177,20 @@ def main():
     args = ap.parse_args()
     if not args.target and not args.url:
         ap.error("pass --target NAME or --url URL")
-    result = run(load_target(args), engine=args.engine)
+    try:
+        result = run(load_target(args), engine=args.engine)
+    except Exception as exc:
+        result = {
+            "url": args.url or "",
+            "goal": args.goal or "",
+            "track": "B",
+            "outcome": "error",
+            "reason": f"{type(exc).__name__}: {exc}",
+            "steps": 0,
+            "artifacts_dir": None,
+        }
+        if not args.json:
+            raise
     if args.json:
         print("__HARNESS_RESULT__ " + json.dumps(result or {}))
 

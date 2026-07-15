@@ -61,8 +61,8 @@ export async function POST(request: Request) {
   if (!account.profile) return NextResponse.json({ error: "Complete account setup first", code: "account_required" }, { status: 409 });
   if (!body.productId) return NextResponse.json({ error: "productId is required" }, { status: 400 });
 
-  // Demo-only: simulate a completed order for ANY merchant (Shopify, Google
-  // Shopping, or arbitrary web stores like the ranked online offers). No card is
+  // Demo-only: simulate a completed order for any merchant (Shopify or
+  // arbitrary web stores like the ranked online offers). No card is
   // charged and no fulfillment occurs. A connected card is not required so the
   // "buy this one" flow always mocks a successful payment on stage. Gated behind
   // an explicit env flag so the real payment boundary stays enforced by default.
@@ -81,9 +81,7 @@ export async function POST(request: Request) {
   }
 
   if (
-    body.source === "google_shopping" ||
     body.source === "openai_web" ||
-    body.productId.startsWith("google-") ||
     body.productId.startsWith("web-")
   ) {
     const fallback = await browserFallback(body.url, body.title ?? body.productTitle, account.profile);

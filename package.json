@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "setup:harness": "python3 -m venv agent-harness/.venv && agent-harness/.venv/bin/python -m pip install -r agent-harness/requirements.txt && agent-harness/.venv/bin/python -m playwright install chromium",
     "typecheck": "tsc --noEmit",
     "test:smoke": "node scripts/smoke.mjs"
   },
