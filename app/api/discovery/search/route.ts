@@ -27,14 +27,24 @@ function dedupeOffers(offers: Offer[]) {
   });
 }
 
+// True when an offer's seller host belongs to a scouted storefront domain —
+// either the bare domain itself or a subdomain of it (www.x-kom.pl → x-kom.pl).
+// Deliberately one-directional: the scouted domain must be a suffix of the host,
+// never the reverse (the old `domain.endsWith(host)` check mis-attributed hosts
+// like kom.pl to x-kom.pl).
+function hostMatchesDomain(host: string, domain: string) {
+  const h = host.toLowerCase();
+  const d = domain.toLowerCase();
+  return h === d || h.endsWith(`.${d}`);
+}
+
 // Count how many returned offers came from each scouted storefront, so the UI
 // can mark which sites actually yielded matches.
 function matchesBySite(offers: Offer[], sites: string[]) {
   const counts: Record<string, number> = {};
   for (const domain of sites) counts[domain] = 0;
   for (const offer of offers) {
-    const host = offer.seller.domain.toLowerCase();
-    const hit = sites.find((domain) => host === domain || host.endsWith(`.${domain}`) || domain.endsWith(host));
+    const hit = sites.find((domain) => hostMatchesDomain(offer.seller.domain, domain));
     if (hit) counts[hit] += 1;
   }
   return counts;
@@ -154,21 +164,47 @@ export async function POST(request: Request) {
         if (closed) return;
         let candidates = dedupeOffers([...online, ...google]);
 
-        // Demo fallback — when no keys/credentials are configured, keep the
-        // pipeline alive with the local catalog so the flow is visible.
+        // Relevance gates (no network) before the availability probe:
+        //  • drop model-flagged out-of-stock offers;
+        //  • drop offers that blow the budget — same currency only (no FX), with
+        //    a 10% tolerance so a marginally-over listing still competes;
+        //  • hard-bias to the scouted storefronts: if enough offers come from
+        //    vetted domains, keep only those, otherwise fall back to all so the
+        //    result set is never starved.
+        candidates = candidates.filter((offer) => offer.availability !== "out_of_stock");
+        if (refined.maxPriceMinor && refined.maxPriceMinor > 0) {
+          const cap = Math.round(refined.maxPriceMinor * 1.1);
+          candidates = candidates.filter(
+            (offer) => offer.price.currency.toUpperCase() !== refined.currency.toUpperCase() || offer.price.amountMinor <= cap,
+          );
+        }
+        const onScouted = candidates.filter((offer) => siteDomains.some((domain) => hostMatchesDomain(offer.seller.domain, domain)));
+        if (onScouted.length >= 5) candidates = onScouted;
+
+        // Demo fallback — only when NO live search source is configured. In
+        // that pure-demo case the local catalog keeps the flow visible. When a
+        // live source IS configured but came back empty (transient web-search
+        // miss), do NOT swap in the demo catalog: showing mock mice for, say, a
+        // headphones query is exactly the "weird result" we want to avoid. Emit
+        // an honest empty result with a retry hint instead (handled below).
+        const liveConfigured = Boolean(process.env.OPENAI_API_KEY || process.env.SERPAPI_API_KEY);
         let usedFallback = false;
-        if (candidates.length === 0) {
+        if (candidates.length === 0 && !liveConfigured) {
           candidates = dedupeOffers(mockOffers);
           usedFallback = true;
         }
 
-        send({ type: "matches", matched: matchesBySite(candidates, siteDomains) });
-
-        // Preserve UI branch behavior: validate product images before ranking.
-        // When enough working photos exist, placeholder-only candidates do not
-        // enter final selection.
+        // Availability + image validation in a single product-page pass: dead
+        // listings (404/410) are dropped and missing photos backfilled at once,
+        // so this stays within the route's response deadline. When enough
+        // working photos exist, placeholder-only candidates do not enter final
+        // selection.
         const prioritized = await prioritizeOffersWithImages(candidates);
         if (closed) return;
+        candidates = prioritized.offers;
+        const droppedStale = prioritized.removed;
+
+        send({ type: "matches", matched: matchesBySite(candidates, siteDomains) });
         const selectionPool = prioritized.withImages >= 5
           ? prioritized.offers.slice(0, prioritized.withImages)
           : prioritized.offers;
@@ -176,7 +212,7 @@ export async function POST(request: Request) {
           type: "stage",
           id: "scan",
           status: "done",
-          detail: `${candidates.length} products found · ${prioritized.withImages} verified photos`,
+          detail: `${candidates.length} in-stock products${droppedStale > 0 ? ` · ${droppedStale} stale removed` : ""} · ${prioritized.withImages} verified photos`,
         });
 
         // Relevance engine — embed intent + candidates and shortlist by cosine
@@ -212,7 +248,10 @@ export async function POST(request: Request) {
           },
         });
         if (offers.length === 0) {
-          send({ type: "warning", message: "No verified offers found. Try broader wording." });
+          const message = liveConfigured
+            ? "Live search came back empty this time — try again, or rephrase a bit more specifically."
+            : "No verified offers found. Try broader wording.";
+          send({ type: "warning", message });
         } else if (usedFallback) {
           const message = process.env.OPENAI_API_KEY
             ? "Live search hit a snag — showing demo catalog. Try again for live offers."

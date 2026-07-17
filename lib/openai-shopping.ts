@@ -250,6 +250,18 @@ export async function clarifyingQuestions(refined: RefinedIntent, query: string)
 // which the discovery agents then scan for matching offers.
 // ---------------------------------------------------------------------------
 
+// The site scout (LLM or fallback) can list the same storefront twice. Keep the
+// first occurrence only — duplicate domains otherwise collide as React keys in
+// the scan UI (chips render off a domain key) and waste scan slots.
+function dedupeByDomain<T extends { domain: string }>(sites: T[]): T[] {
+  const seen = new Set<string>();
+  return sites.filter((site) => {
+    if (seen.has(site.domain)) return false;
+    seen.add(site.domain);
+    return true;
+  });
+}
+
 function fallbackSites(country: string): CandidateSite[] {
   const global = [
     { domain: "amazon.com", category: "Marketplace" },
@@ -292,7 +304,7 @@ function fallbackSites(country: string): CandidateSite[] {
     ],
   };
   const local = byCountry[country] ?? [];
-  const merged = [...local, ...global];
+  const merged = dedupeByDomain([...local, ...global]);
   return merged.slice(0, 20).map((site) => ({ ...site, reason: `Likely to stock this and ship to ${country}` }));
 }
 
@@ -340,9 +352,11 @@ export async function pickWebsites(intent: ShoppingIntent, country: string): Pro
         },
       },
     });
-    const clean = result.sites
-      .map((site) => ({ ...site, domain: site.domain.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim().toLowerCase() }))
-      .filter((site) => /\.[a-z]{2,}$/.test(site.domain));
+    const clean = dedupeByDomain(
+      result.sites
+        .map((site) => ({ ...site, domain: site.domain.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim().toLowerCase() }))
+        .filter((site) => /\.[a-z]{2,}$/.test(site.domain)),
+    );
     return clean.length >= 6 ? clean.slice(0, 20) : fallbackSites(country);
   } catch (error) {
     console.error("Site scout failed", error instanceof Error ? error.message : error);
