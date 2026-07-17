@@ -9,6 +9,7 @@ anything sensitive; harness/act.py substitutes real values at action time.
 import base64
 import json
 import os
+import time
 import re
 
 SYSTEM = """You are the planner for an autonomous purchasing agent driving a real browser.
@@ -39,6 +40,7 @@ Rules:
 - If stop_before_pay is set, do NOT submit the final order; call done once the review page is fully populated.
 - If you see an order number / "thank you" / confirmation, call done.
 - If you hit a captcha, OTP/2FA, SMS code, or 3-D Secure, call handoff — you cannot solve those.
+- Always set "milestone" to the checkout phase of the CURRENT page (browsing, cart, account, address, delivery, payment, review, done, blocked) so progress can be tracked.
 Think silently; output ONLY the JSON object."""
 
 # Strict schema so the model always returns exactly this shape. Optional fields
@@ -55,8 +57,9 @@ ACTION_SCHEMA = {
         "reason": {"type": ["string", "null"]},
         "x": {"type": ["integer", "null"], "description": "click_xy horizontal, 0-1000 fraction of screenshot width"},
         "y": {"type": ["integer", "null"], "description": "click_xy vertical, 0-1000 fraction of screenshot height"},
+        "milestone": {"type": ["string", "null"], "description": "checkout phase of the CURRENT page: browsing|cart|account|address|delivery|payment|review|done|blocked"},
     },
-    "required": ["action", "ref", "text", "direction", "url", "reason", "x", "y"],
+    "required": ["action", "ref", "text", "direction", "url", "reason", "x", "y", "milestone"],
 }
 
 
@@ -69,16 +72,23 @@ class Planner:
         self.effort = env_effort or None
         from openai import OpenAI
         self.client = OpenAI()  # reads OPENAI_API_KEY from the environment
+        self.tokens = {"in": 0, "out": 0, "total": 0}  # cumulative planner usage
+        self.calls = 0
 
     def next_action(self, goal, stop_before_pay, page_render, vault_keys, history,
-                    screenshot_png=None, site_notes=""):
+                    screenshot_png=None, site_notes="", preferences=""):
         # No str.format here: SYSTEM contains literal JSON braces and {{vault.x}}
         # placeholders that must reach the model verbatim (act.py matches {{...}}).
         notes = (f"SITE NOTES for this host (a trusted playbook — follow it):\n{site_notes}\n\n"
                  if site_notes else "")
+        prefs = (f"USER PREFERENCES (honor these when a page offers a choice, e.g. delivery "
+                 f"method or payment method — pick the option matching the preference; if none "
+                 f"matches, pick the closest sensible one): {preferences}\n\n"
+                 if preferences else "")
         user = (
             f"GOAL: {goal}\n"
             f"stop_before_pay: {stop_before_pay}\n\n"
+            f"{prefs}"
             f"{notes}"
             f"AVAILABLE VAULT KEYS: {', '.join(vault_keys)}\n\n"
             f"RECENT ACTIONS: {json.dumps(history[-6:])}\n\n"
@@ -93,7 +103,7 @@ class Planner:
             data_url = "data:image/png;base64," + base64.b64encode(screenshot_png).decode()
             user_content = [
                 {"type": "text", "text": user},
-                {"type": "image_url", "image_url": {"url": data_url}},
+                {"type": "image_url", "image_url": {"url": data_url, "detail": os.getenv("PLANNER_IMAGE_DETAIL", "low")}},
             ]
         else:
             user_content = user
@@ -111,12 +121,29 @@ class Planner:
         )
         if self.effort:
             kwargs["reasoning_effort"] = self.effort
+        # Retry transient API failures (connection blips, 5xx, rate spikes) so a
+        # single hiccup doesn't kill a long checkout run. First retry also drops
+        # reasoning_effort in case a non-reasoning model rejected it.
+        resp = None
+        last_err = None
+        for attempt in range(4):
+            try:
+                resp = self.client.chat.completions.create(**kwargs)
+                break
+            except Exception as e:
+                last_err = e
+                kwargs.pop("reasoning_effort", None)
+                time.sleep(1.5 * (attempt + 1))
+        if resp is None:
+            raise last_err
         try:
-            resp = self.client.chat.completions.create(**kwargs)
+            u = resp.usage
+            self.tokens["in"] += u.prompt_tokens or 0
+            self.tokens["out"] += u.completion_tokens or 0
+            self.tokens["total"] += u.total_tokens or 0
+            self.calls += 1
         except Exception:
-            # A non-reasoning model rejects reasoning_effort — retry without it.
-            kwargs.pop("reasoning_effort", None)
-            resp = self.client.chat.completions.create(**kwargs)
+            pass
         return self._sanitize(self._parse(resp.choices[0].message.content))
 
     @staticmethod

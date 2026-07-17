@@ -14,6 +14,14 @@ export async function GET(request: Request) {
   }
   const dir = path.join(process.cwd(), "agent-harness", "runs", id);
 
+  // Checkout milestone progress (written by the harness each step).
+  let status: unknown = null;
+  try {
+    status = JSON.parse(await fs.readFile(path.join(dir, "status.json"), "utf-8"));
+  } catch {
+    /* no status yet */
+  }
+
   // Prefer the continuously-updated screencast frame (Chromium live video).
   try {
     const bytes = await fs.readFile(path.join(dir, "live.jpg"));
@@ -21,6 +29,7 @@ export async function GET(request: Request) {
       frame: `data:image/jpeg;base64,${bytes.toString("base64")}`,
       file: "live.jpg",
       live: true,
+      status,
     });
   } catch {
     /* no live frame yet — fall back to the per-step PNGs below */
@@ -31,9 +40,9 @@ export async function GET(request: Request) {
     pngs = (await fs.readdir(dir)).filter((f) => f.toLowerCase().endsWith(".png"));
   } catch {
     // Dir not created yet (run just starting) — no frame available.
-    return NextResponse.json({ frame: null, count: 0 });
+    return NextResponse.json({ frame: null, count: 0, status });
   }
-  if (!pngs.length) return NextResponse.json({ frame: null, count: 0 });
+  if (!pngs.length) return NextResponse.json({ frame: null, count: 0, status });
 
   // Newest by mtime so terminal frames (NN-done.png, NN-handoff.png) win.
   const stated = await Promise.all(
@@ -47,5 +56,6 @@ export async function GET(request: Request) {
     frame: `data:image/png;base64,${bytes.toString("base64")}`,
     file: latest,
     count: pngs.length,
+    status,
   });
 }

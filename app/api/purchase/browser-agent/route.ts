@@ -33,6 +33,7 @@ export async function POST(request: Request) {
     maxSteps?: number;
     timeoutMs?: number;
     runId?: string;
+    prefs?: Record<string, string>;
   };
 
   const runId =
@@ -83,6 +84,7 @@ export async function POST(request: Request) {
     maxSteps: typeof body.maxSteps === "number" ? body.maxSteps : undefined,
     timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
     runId,
+    prefs: body.prefs && typeof body.prefs === "object" ? body.prefs : undefined,
   });
 
   const reachedCheckout = result.outcome === "done" || result.outcome === "handoff";
@@ -99,6 +101,11 @@ export async function POST(request: Request) {
       steps: result.steps,
       productUrl: result.url,
       artifactsDir: result.artifactsDir,
+      tokens: result.tokens,
+      cacheHits: result.cacheHits,
+      plannerCalls: result.plannerCalls,
+      costUsd: result.costUsd,
+      milestones: result.milestones,
     },
     { status: httpStatus },
   );

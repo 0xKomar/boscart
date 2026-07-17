@@ -27,6 +27,11 @@ export type BrowserAgentResult = {
   steps: number;
   url: string;
   artifactsDir: string | null;
+  tokens?: number;
+  cacheHits?: number;
+  plannerCalls?: number;
+  costUsd?: number;
+  milestones?: string[];
   raw?: string;
 };
 
@@ -49,6 +54,8 @@ export type RunBrowserAgentOptions = {
   timeoutMs?: number;
   /** Fixed artifacts dir name (runs/<runId>) so a caller can stream the preview. */
   runId?: string;
+  /** Non-secret user preferences (delivery/payment method, ...) passed to the planner. */
+  prefs?: Record<string, string>;
 };
 
 export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAgentResult> {
@@ -62,6 +69,7 @@ export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAg
     maxSteps = 40,
     timeoutMs = 180_000,
     runId,
+    prefs,
   } = opts;
 
   const args = ["runner.py", "--url", url, "--json", "--max-steps", String(maxSteps)];
@@ -73,6 +81,7 @@ export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAg
   const env = { ...process.env };
   env.HEADLESS = headless ? "1" : "0";
   if (buyer && Object.keys(buyer).length) env.HARNESS_BUYER_JSON = JSON.stringify(buyer);
+  if (prefs && Object.keys(prefs).length) env.HARNESS_PREFS_JSON = JSON.stringify(prefs);
 
   return new Promise<BrowserAgentResult>((resolve) => {
     let stdout = "";
@@ -121,15 +130,31 @@ export function runBrowserAgent(opts: RunBrowserAgentOptions): Promise<BrowserAg
         .find((l) => l.startsWith(RESULT_MARKER));
       if (line) {
         try {
-          const parsed = JSON.parse(line.slice(RESULT_MARKER.length)) as Partial<BrowserAgentResult> & {
+          const parsed = JSON.parse(line.slice(RESULT_MARKER.length)) as {
+            outcome?: string;
+            reason?: string;
+            steps?: number;
+            url?: string;
             artifacts_dir?: string | null;
+            artifactsDir?: string | null;
+            tokens?: { total?: number } | number;
+            cache_hits?: number;
+            planner_calls?: number;
+            cost_usd?: number;
+            milestones?: string[];
           };
+          const tok = typeof parsed.tokens === "object" ? parsed.tokens?.total : parsed.tokens;
           return finish({
             outcome: (parsed.outcome as BrowserAgentOutcome) ?? "unknown",
             reason: parsed.reason ?? "",
             steps: parsed.steps ?? 0,
             url: parsed.url ?? url,
             artifactsDir: parsed.artifacts_dir ?? parsed.artifactsDir ?? null,
+            tokens: tok,
+            cacheHits: parsed.cache_hits,
+            plannerCalls: parsed.planner_calls,
+            costUsd: parsed.cost_usd,
+            milestones: parsed.milestones,
             raw: stdout,
           });
         } catch {

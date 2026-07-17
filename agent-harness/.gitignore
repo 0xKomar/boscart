@@ -6,3 +6,4 @@ vault.json
 runs/
 *.png
 *.log
+trajectories/

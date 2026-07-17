@@ -20,7 +20,7 @@ def _host(url):
     return h[4:] if h.startswith("www.") else h
 
 
-def notes_for(url, max_chars=2000):
+def notes_for(url, max_chars=4000):
     """Return the site playbook text for this URL's host, or the generic default."""
     host = _host(url)
     if not host or not os.path.isdir(_DIR):

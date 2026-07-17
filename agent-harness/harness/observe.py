@@ -44,7 +44,7 @@ _JS = r"""
   return {
     url: location.href,
     title: document.title,
-    text_preview: (document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1200),
+    text_preview: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').slice(0, 1200),
     elements: out,
   };
 }

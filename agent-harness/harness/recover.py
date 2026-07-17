@@ -46,10 +46,23 @@ _CAPTCHA_JS = r"""
   return '';
 }
 """
-_OTP_TEXT = [
-    "one-time", "one time code", "verification code", "enter the code",
-    "3d secure", "3-d secure", "authenticate your", "sent a code", "sms code",
-]
+# Real OTP / 3-D Secure CHALLENGE = a code input or a bank/3DS iframe. We do NOT
+# match the phrase "3-D Secure" in body text — it appears in payment-method
+# descriptions (e.g. Media Expert's card blurb) and caused false handoffs. The
+# planner is the backstop: it still calls handoff when it SEES a real challenge.
+_OTP_JS = r"""
+() => {
+  const inp = document.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="sms" i], input[name*="2fa" i]');
+  if (inp) {
+    const r = inp.getBoundingClientRect(); const s = getComputedStyle(inp);
+    if (r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none') return 'one-time-code input';
+  }
+  const ifr = [...document.querySelectorAll('iframe')].find(f =>
+    /3ds|threeds|\/acs|3-d.?secure|paygateway/i.test((f.getAttribute('src') || '') + ' ' + (f.getAttribute('title') || '')));
+  if (ifr) { const r = ifr.getBoundingClientRect(); if (r.width > 50 && r.height > 50) return '3-D Secure iframe'; }
+  return '';
+}
+"""
 
 
 def auto_dismiss(page):
@@ -83,10 +96,10 @@ def detect_block(page):
         hit = page.evaluate(_CAPTCHA_JS, list(_CAPTCHA_SELECTORS))
         if hit:
             return True, f"visible captcha challenge ({hit})"
-    # OTP / 3-D Secure: visible text on a login or payment step.
+    # OTP / 3-D Secure: only a real challenge (code input or 3DS iframe), never a
+    # mere mention of "3-D Secure" in a payment-method description.
     with contextlib.suppress(Exception):
-        body = (page.inner_text("body") or "").lower()
-        for phrase in _OTP_TEXT:
-            if phrase in body:
-                return True, f"otp/3ds step detected ('{phrase}')"
+        otp = page.evaluate(_OTP_JS)
+        if otp:
+            return True, f"otp/3ds challenge ({otp})"
     return False, ""

@@ -407,7 +407,12 @@ img { display: block; max-width: 100%; }
 .preview-dock-loading { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; aspect-ratio: 16 / 9; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); color: var(--muted); font-size: 13px; }
 .preview-dock.full .preview-dock-loading { flex: 1; min-height: 0; aspect-ratio: auto; }
 .preview-dock-loading .spin { width: 20px; height: 20px; color: var(--accent-deep); }
-.preview-dock-caption { padding: 11px 14px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line-strong); flex: 0 0 auto; }
+.preview-dock-caption { padding: 11px 14px 8px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line-strong); flex: 0 0 auto; }
+.preview-steps { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 12px; flex: 0 0 auto; }
+.pstep { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); color: var(--muted); border: 1px solid var(--line-strong); }
+.pstep.done { color: var(--accent-deep); border-color: color-mix(in srgb, var(--accent) 40%, var(--surface)); }
+.pstep.cur { background: var(--accent-deep); color: #fff; border-color: var(--accent-deep); }
+.preview-cache { padding: 0 14px 12px; font-size: 12px; color: var(--accent-deep); font-weight: 600; }
 .preview-launcher { position: fixed; top: 20px; right: 20px; z-index: 60; display: flex; align-items: center; gap: 9px; padding: 11px 16px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: 0 16px 44px var(--shadow); font-size: 13px; font-weight: 600; cursor: pointer; animation: purchaseIn .28s cubic-bezier(.2,.8,.2,1); }
 .preview-launcher .spin { width: 16px; height: 16px; color: var(--accent-deep); }
 .purchase-confirm, .purchase-success, .purchase-blocked { display: grid; place-items: center; width: 58px; height: 58px; margin: 0 auto; border-radius: 20px; }

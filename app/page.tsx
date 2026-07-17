@@ -46,12 +46,21 @@ type StageLive = { status: StageStatus; detail?: string };
 type PurchaseState =
   | { kind: "idle" }
   | { kind: "confirm"; offer: RankedOffer; command: string }
-  | { kind: "working"; message: string; frame?: string; live?: boolean }
+  | { kind: "working"; message: string; frame?: string; live?: boolean; milestone?: string; reached?: string[]; cacheHits?: number; tokens?: number; cost?: number }
   | { kind: "done"; reference: string; mode: string; title?: string }
   | { kind: "handoff"; title: string; seller: string; message: string; productUrl: string }
   | { kind: "blocked"; message: string; code?: string };
 
 type ChatMessage = { id: string; role: "user" | "assistant"; text: string; offerTitle?: string };
+
+// Checkout milestones shown as a live checklist in the agent preview dock.
+const CHECKOUT_STEPS = [
+  { key: "cart", label: "Cart" },
+  { key: "address", label: "Address" },
+  { key: "delivery", label: "Delivery" },
+  { key: "payment", label: "Payment" },
+  { key: "review", label: "Review" },
+];
 
 const blankProfile: BuyerProfile = {
   fullName: "",
@@ -537,7 +546,7 @@ function SearchingView({
                   {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
                     <div className="site-grid" aria-label="Candidate storefronts">
                       {sites.map((site, index) => (
-                        <SiteChip key={site.domain} site={site} state={chipState(site.domain, index)} />
+                        <SiteChip key={`${site.domain}-${index}`} site={site} state={chipState(site.domain, index)} />
                       ))}
                     </div>
                   )}
@@ -572,14 +581,14 @@ function ClarifyTiles({
         <span className="clarify-progress">{answeredCount}/{questions.length}</span>
       </div>
       <div className="clarify-grid">
-        {questions.map((q) => (
-          <div className={`clarify-tile ${answers[q.question] ? "answered" : ""}`} key={q.id}>
+        {questions.map((q, qi) => (
+          <div className={`clarify-tile ${answers[q.question] ? "answered" : ""}`} key={`${q.id}-${qi}`}>
             <div className="clarify-question">{q.question}</div>
             {q.hint && <div className="clarify-hint">{q.hint}</div>}
             <div className="clarify-chips">
-              {q.chips.map((chip) => (
+              {q.chips.map((chip, ci) => (
                 <button
-                  key={chip}
+                  key={`${chip}-${ci}`}
                   type="button"
                   className={`clarify-chip ${answers[q.question] === chip ? "selected" : ""}`}
                   onClick={() => onPick(q.question, chip)}
@@ -886,6 +895,22 @@ function ResultsView({
             ? <img className="preview-dock-img" src={purchase.frame} alt="Live checkout preview" />
             : <div className="preview-dock-loading"><SpinnerGap className="spin" /><span>Opening the store…</span></div>}
           <div className="preview-dock-caption">{purchase.message}</div>
+          {Array.isArray(purchase.reached) && purchase.reached.length > 0 && (
+            <div className="preview-steps">
+              {CHECKOUT_STEPS.map((s) => {
+                const done = purchase.reached!.includes(s.key);
+                const cur = purchase.milestone === s.key;
+                return <span key={s.key} className={`pstep ${cur ? "cur" : done ? "done" : ""}`}>{done && !cur ? "✓ " : ""}{s.label}</span>;
+              })}
+            </div>
+          )}
+          {typeof purchase.tokens === "number" && purchase.tokens > 0 && (
+            <div className="preview-cache">
+              {typeof purchase.cacheHits === "number" && purchase.cacheHits > 0 ? `⚡ ${purchase.cacheHits} cached · ` : ""}
+              {(purchase.tokens / 1000).toFixed(1)}k tokens
+              {typeof purchase.cost === "number" ? ` · ~$${purchase.cost.toFixed(3)}` : ""}
+            </div>
+          )}
         </div>
       )}
     </main>
@@ -1392,8 +1417,20 @@ export default function Home() {
       try {
         const res = await fetch(`/api/purchase/browser-agent/frames?id=${runId}`);
         if (!res.ok) return;
-        const data = (await res.json()) as { frame?: string | null };
-        if (data.frame) setPurchase((prev) => (prev.kind === "working" ? { ...prev, frame: data.frame! } : prev));
+        const data = (await res.json()) as { frame?: string | null; status?: { milestone?: string; reached?: string[]; cache_hits?: number; tokens?: number; cost_usd?: number } | null };
+        setPurchase((prev) => {
+          if (prev.kind !== "working") return prev;
+          const next = { ...prev };
+          if (data.frame) next.frame = data.frame;
+          if (data.status) {
+            if (data.status.milestone) next.milestone = data.status.milestone;
+            if (Array.isArray(data.status.reached)) next.reached = data.status.reached;
+            if (typeof data.status.cache_hits === "number") next.cacheHits = data.status.cache_hits;
+            if (typeof data.status.tokens === "number") next.tokens = data.status.tokens;
+            if (typeof data.status.cost_usd === "number") next.cost = data.status.cost_usd;
+          }
+          return next;
+        });
       } catch {
         /* ignore poll errors */
       }

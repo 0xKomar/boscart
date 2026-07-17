@@ -18,12 +18,21 @@ from harness.browser import Browser
 from harness.observe import observe, render_for_planner
 from harness.act import act
 from harness.recover import auto_dismiss, detect_block
-from harness.skills import notes_for
+from harness.skills import notes_for, _host
+from harness.skillgen import generate_skill
+from harness import trajectory as traj_mod
 from planner import Planner
 from vault import Vault
 from router import choose_track
 
 load_dotenv()
+
+
+def _cost_usd(tokens):
+    """Rough USD estimate from token counts. Prices per 1M tokens, env-configurable."""
+    pi = float(os.getenv("PRICE_IN_PER_M", "1.25"))
+    po = float(os.getenv("PRICE_OUT_PER_M", "10"))
+    return round(tokens.get("in", 0) / 1e6 * pi + tokens.get("out", 0) / 1e6 * po, 5)
 
 
 def load_target(args):
@@ -36,6 +45,7 @@ def load_target(args):
             "max_steps": args.max_steps,
             "login_domain": None,
             "run_id": args.run_id,
+            "recon": args.recon,
         }
     with open("targets.yaml") as f:
         targets = yaml.safe_load(f)["targets"]
@@ -44,6 +54,7 @@ def load_target(args):
             t.setdefault("max_steps", 30)
             t.setdefault("stop_before_pay", False)
             t.setdefault("login_domain", None)
+            t["recon"] = args.recon
             return t
     raise SystemExit(f"target '{args.target}' not found in targets.yaml")
 
@@ -68,6 +79,10 @@ def run(target, engine=None):
     os.makedirs(runs_dir, exist_ok=True)
     result["artifacts_dir"] = runs_dir
 
+    # Recon (Option A): never place the order; just map the flow, then write a skill.
+    if target.get("recon"):
+        target["stop_before_pay"] = True
+
     vault = Vault()
     if target.get("login_domain"):
         vault.for_login(target["login_domain"])
@@ -76,8 +91,28 @@ def run(target, engine=None):
     browser = Browser()
     browser.live_frame_path = os.path.join(runs_dir, "live.jpg")
     history = []
+    trace = []
+    milestones = []
+    last_milestone = None
     prev_sig, repeats = None, 0
     last_notes = ""
+    # Non-secret user preferences (delivery/payment method, etc.) — plaintext to the
+    # planner so it picks the matching option. Set via HARNESS_PREFS_JSON.
+    prefs_text = ""
+    _pref_raw = os.getenv("HARNESS_PREFS_JSON")
+    if _pref_raw:
+        try:
+            prefs_text = "; ".join(f"{k}: {v}" for k, v in json.loads(_pref_raw).items() if v)
+        except (ValueError, TypeError):
+            prefs_text = ""
+
+    # Trajectory cache: replay a prior winning action sequence to skip planner
+    # (LLM) calls on steps that still match; miss -> self-heal via the planner.
+    use_traj = os.getenv("USE_TRAJECTORY", "1") != "0"
+    traj = traj_mod.load(target["url"]) if use_traj else None
+    ti, cache_hits, replay_on, recorded = 0, 0, bool(traj), []
+    if traj:
+        print(f"[cache] loaded trajectory: {len(traj)} steps")
 
     try:
         browser.start()
@@ -96,7 +131,14 @@ def run(target, engine=None):
                 break
 
             # OBSERVE  (screenshot goes to the planner too — vision, like a browser harness)
-            state = observe(browser.page)
+            try:
+                state = observe(browser.page)
+            except Exception as e:
+                # Transient page state (blank page mid-navigation, body null, target
+                # detached) — settle and re-observe next step instead of crashing.
+                print(f"  [observe error] {repr(e)[:120]} — settling & retrying")
+                browser.settle()
+                continue
             shot = os.path.join(runs_dir, f"{step:02d}.png")
             browser.screenshot(shot)
             png = None
@@ -111,14 +153,44 @@ def run(target, engine=None):
             if notes and notes != last_notes:
                 print(f"[skill] loaded site playbook for {state.get('url', '')[:60]}")
                 last_notes = notes
-            action = planner.next_action(
-                target["goal"], target["stop_before_pay"],
-                render_for_planner(state), vault.planner_keys(), history,
-                screenshot_png=png, site_notes=notes,
-            )
+            page_render = render_for_planner(state)
+            action = None
+            from_cache = False
+            if replay_on and traj and ti < len(traj):
+                cand = traj_mod.action_from_cache(traj[ti], state["elements"])
+                if cand is not None:
+                    action, from_cache, ti = cand, True, ti + 1
+                    cache_hits += 1
+                else:
+                    replay_on = False
+                    print(f"[cache] miss at step {step} -> self-heal via planner")
+            if action is None:
+                action = planner.next_action(
+                    target["goal"], target["stop_before_pay"],
+                    page_render, vault.planner_keys(), history,
+                    screenshot_png=png, site_notes=notes, preferences=prefs_text,
+                )
             safe = {k: v for k, v in action.items() if k != "text" or "{{" in str(v)}
-            print(f"[step {step}] {json.dumps(safe)}")
+            print(f"[step {step}]{' [cache]' if from_cache else ''} {json.dumps(safe)}")
             history.append(safe)
+            trace.append({"step": step, "url": state.get("url", ""), "render": page_render, "action": safe})
+            if action.get("action") not in ("done", "handoff"):
+                recorded.append(traj_mod.record_step(action, state["elements"]))
+
+            # MILESTONE tracking: surface checkout progress for the caller/UI.
+            m = action.get("milestone")
+            if m and m != last_milestone:
+                last_milestone = m
+                milestones.append(m)
+                print(f"[milestone] {m}")
+            try:
+                with open(os.path.join(runs_dir, "status.json"), "w", encoding="utf-8") as f:
+                    json.dump({"milestone": last_milestone, "reached": milestones,
+                               "step": step, "reason": action.get("reason") or "",
+                               "cache_hits": cache_hits, "planner_calls": planner.calls,
+                               "tokens": planner.tokens["total"], "cost_usd": _cost_usd(planner.tokens)}, f)
+            except Exception:
+                pass
 
             # loop guard: nudge on 3x identical, hard-stop on 5x (kills scroll/click loops)
             sig = (action.get("action"), action.get("ref"), str(action.get("text"))[:40],
@@ -156,9 +228,46 @@ def run(target, engine=None):
             result.update(outcome="max_steps", reason="Hit the step cap without reaching a terminal state.",
                           steps=target["max_steps"])
 
+        result["tokens"] = planner.tokens
+        result["planner_calls"] = planner.calls
+        result["milestones"] = milestones
+        result["cost_usd"] = _cost_usd(planner.tokens)
+        print(f"[tokens] planner calls={planner.calls} total={planner.tokens['total']} "
+              f"(in={planner.tokens['in']} out={planner.tokens['out']}) ~${result['cost_usd']}")
         print(f"[artifacts] screenshots in {runs_dir}/")
     finally:
         browser.close()
+
+    result["cache_hits"] = cache_hits
+    result["traj_steps"] = len(traj or [])
+    try:
+        with open(os.path.join(runs_dir, "trace.json"), "w", encoding="utf-8") as f:
+            json.dump(trace, f, ensure_ascii=False)
+    except Exception:
+        pass
+    if use_traj and result.get("outcome") == "done" and recorded:
+        try:
+            p = traj_mod.save(target["url"], recorded)
+            if p:
+                print(f"[cache] saved trajectory: {len(recorded)} steps -> {p}")
+        except Exception as e:
+            print(f"[cache] save failed: {repr(e)[:120]}")
+
+    if target.get("recon"):
+        try:
+            with open(os.path.join(runs_dir, "trace.json"), "w", encoding="utf-8") as f:
+                json.dump(trace, f)
+        except Exception:
+            pass
+        try:
+            path = generate_skill(_host(target["url"]), target["url"], trace)
+            if path:
+                print(f"[skillgen] wrote {path} ({len(trace)} steps observed)")
+                result["skill_path"] = path
+            else:
+                print("[skillgen] no skill written (empty trace/output)")
+        except Exception as e:
+            print(f"[skillgen] failed: {repr(e)[:160]}")
     return result
 
 
@@ -172,6 +281,8 @@ def main():
     ap.add_argument("--engine", choices=["camoufox", "chromium", "firefox"])
     ap.add_argument("--run-id", dest="run_id",
                     help="fixed name for the runs/<id> artifacts dir (lets a backend stream the live preview)")
+    ap.add_argument("--recon", action="store_true",
+                    help="recon pass: drive to checkout (never pay), then write skills/<host>.md")
     ap.add_argument("--json", action="store_true",
                     help="emit a machine-readable __HARNESS_RESULT__ line for a calling backend")
     args = ap.parse_args()
