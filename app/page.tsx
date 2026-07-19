@@ -525,6 +525,9 @@ function SearchingView({
     return index < sweep ? "scanning" : "waiting";
   };
 
+  const completedStages = PIPELINE.filter((item) => stages[item.id]?.status === "done").length;
+  const activeStage = PIPELINE.find((item) => stages[item.id]?.status === "active");
+
   return (
     <main className="searching-shell">
       <header className="app-header"><Brand /><span className="secure-label"><ShieldCheck />Protected search</span></header>
@@ -532,28 +535,38 @@ function SearchingView({
         <div className="search-orbit"><MagnifyingGlass weight="bold" /><span /></div>
         <h1>Running your search agents</h1>
         <p className="searching-query">{understanding || query}</p>
-        <div className="stage-list" aria-live="polite">
-          {PIPELINE.map((item) => {
-            const live = stages[item.id]?.status ?? "pending";
-            return (
-              <div className={`stage-item ${live === "done" ? "done" : live === "active" ? "active" : ""}`} key={item.id}>
-                <span className="stage-status">
-                  {live === "done" ? <Check weight="bold" /> : live === "active" ? <SpinnerGap className="spin" /> : <span className="stage-pending-dot" />}
-                </span>
-                <div className="stage-body">
-                  <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
-                  {stages[item.id]?.detail && <span className="stage-substep">{stages[item.id]?.detail}</span>}
-                  {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
-                    <div className="site-grid" aria-label="Candidate storefronts">
-                      {sites.map((site, index) => (
-                        <SiteChip key={`${site.domain}-${index}`} site={site} state={chipState(site.domain, index)} />
-                      ))}
-                    </div>
-                  )}
+        <div className="pipeline-card">
+          <div className="pipeline-head">
+            <span className="pipeline-badge"><Sparkle weight="fill" />Search progress</span>
+            <span className="pipeline-progress">{completedStages}/{PIPELINE.length}</span>
+          </div>
+          <div className="pipeline-now" aria-live="polite">
+            <span className="pipeline-now-dot" />
+            <span>{activeStage?.label ?? (completedStages === PIPELINE.length ? "Search complete" : "Preparing your search")}</span>
+          </div>
+          <div className="stage-list">
+            {PIPELINE.map((item) => {
+              const live = stages[item.id]?.status ?? "pending";
+              return (
+                <div className={`stage-item ${live === "done" ? "done" : live === "active" ? "active" : ""}`} key={item.id}>
+                  <span className="stage-status">
+                    {live === "done" ? <Check weight="bold" /> : live === "active" ? <SpinnerGap className="spin" /> : <span className="stage-pending-dot" />}
+                  </span>
+                  <div className="stage-body">
+                    <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
+                    {stages[item.id]?.detail && <span className="stage-substep">{stages[item.id]?.detail}</span>}
+                    {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
+                      <div className="site-grid" aria-label="Candidate storefronts">
+                        {sites.map((site, index) => (
+                          <SiteChip key={`${site.domain}-${index}`} site={site} state={chipState(site.domain, index)} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </section>
     </main>
