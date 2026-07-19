@@ -9,6 +9,7 @@
 // stops before the final pay step by default: we reach the order-review page
 // and hand off, we never type card numbers into an unrelated merchant.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 export type BrowserAgentOutcome =
@@ -38,7 +39,12 @@ export type BrowserAgentResult = {
 export type BrowserBuyer = Record<string, string>;
 
 const HARNESS_DIR = path.join(process.cwd(), "agent-harness");
-const PYTHON = process.env.HARNESS_PYTHON || "python3";
+const VENV_PYTHON = process.platform === "win32"
+  ? path.join(HARNESS_DIR, ".venv", "Scripts", "python.exe")
+  : path.join(HARNESS_DIR, ".venv", "bin", "python");
+// Prefer project-local harness runtime. System Python commonly lacks Camoufox,
+// Playwright, PyYAML, and OpenAI even when agent-harness/.venv is fully set up.
+const PYTHON = process.env.HARNESS_PYTHON || (existsSync(VENV_PYTHON) ? VENV_PYTHON : "python3");
 const RESULT_MARKER = "__HARNESS_RESULT__ ";
 
 export type RunBrowserAgentOptions = {
