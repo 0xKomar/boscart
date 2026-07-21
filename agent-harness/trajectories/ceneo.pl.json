@@ -1,0 +1,219 @@
+[
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "browsing",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "Ok, zgadzam się",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "browsing",
+  "desc": {
+   "tag": "a",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "KUP TERAZ",
+   "href": "#"
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "cart",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "DOSTAWA I PŁATNOŚĆ",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "select-delivery-form-button",
+   "name": "",
+   "text": "WSZYSTKIE FORMY DOSTAWY",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "ceneo-button-toggle",
+   "type": "",
+   "testid": "delivery-form-button-prepaid",
+   "name": "",
+   "text": "0,00 zł Przesyłka kurierskaKurier InPost Wysyłka w 1 dzień help_outline",
+   "href": ""
+  }
+ },
+ {
+  "action": "scroll",
+  "text": null,
+  "direction": "down",
+  "url": null,
+  "milestone": "delivery"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "button",
+   "testid": "",
+   "name": "ceneo-button-toggle-group-6",
+   "text": "Szybka płatność banki, karty płatnicze wybierz",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "img",
+   "type": "",
+   "testid": "Płatność online kartą płatniczą",
+   "name": "",
+   "text": "",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.email}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "email",
+   "testid": "email-input",
+   "name": "",
+   "text": "np. jan.kowalski@gmail.com",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.first_name}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "first-name-input",
+   "name": "",
+   "text": "np. Jan",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.last_name}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "last-name-input",
+   "name": "",
+   "text": "np. Kowalski",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.address_line1}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "street-and-number-input",
+   "name": "",
+   "text": "np. Legnicka 48",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.postal_code}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "tel",
+   "testid": "postal-code-input",
+   "name": "",
+   "text": "np. 12-345",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.city}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "city-input",
+   "name": "",
+   "text": "np. Wrocław",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.phone}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "tel",
+   "testid": "phone-number-input",
+   "name": "",
+   "text": "np. 123456789",
+   "href": ""
+  }
+ }
+]

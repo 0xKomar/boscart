@@ -20,6 +20,28 @@ _DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 # Terminal / non-portable actions are never replayed blindly.
 _NO_REPLAY = ("done", "handoff", "click_xy")
 
+# A cached `goto` is only replayed when it targets a checkout-flow page (cart,
+# delivery, payment, order review, login). The run ALWAYS starts on the buyer's
+# chosen product URL, so a cached goto to a product / arbitrary page would jump
+# to whatever product was recorded — the per-host trajectory otherwise dragged
+# every buy back to the first product it ever saw. Path-substring match, PL + EN.
+_GOTO_REPLAY_KEYWORDS = (
+    "koszyk", "cart", "basket",
+    "checkout", "kasa",
+    "zamowienie", "zamówienie", "order",
+    "platnosc", "płatność", "payment",
+    "dostawa", "transport", "delivery",
+    "adres", "address",
+    "podsumowanie", "summary", "review",
+    "logowanie", "login", "konto", "account",
+)
+
+
+def _goto_is_replayable(url):
+    """True only for checkout-flow navigations — never a product/arbitrary page."""
+    path = urlparse(url or "").path.lower()
+    return any(kw in path for kw in _GOTO_REPLAY_KEYWORDS)
+
 
 def _host(url):
     h = (urlparse(url or "").hostname or "").lower().lstrip(".")
@@ -101,7 +123,10 @@ def action_from_cache(cached, elements):
         return None
     ms = cached.get("milestone")
     if kind == "goto":
-        return {"action": "goto", "url": cached.get("url"), "milestone": ms}
+        url = cached.get("url")
+        if not _goto_is_replayable(url):
+            return None  # miss -> planner handles navigation from the real product page
+        return {"action": "goto", "url": url, "milestone": ms}
     if kind in ("scroll", "press", "wait"):
         return {"action": kind, "direction": cached.get("direction"), "text": cached.get("text"), "milestone": ms}
     if kind in ("click", "type", "select"):

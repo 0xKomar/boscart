@@ -207,6 +207,27 @@ def run(target, engine=None):
                 result.update(outcome="stuck", reason=f"Repeated the same action without visible progress ({sig}).", steps=step)
                 break
 
+            # Regressive-navigation guard: once checkout has advanced to the
+            # delivery/payment step, a goto back to the cart or login page only
+            # restarts an endless loop (seen on x-kom when the required regulamin
+            # box is left unchecked and the planner "restarts" instead of fixing
+            # it). Block that goto, drop it from the recorded trajectory, and nudge
+            # the planner to finish the current step in place.
+            if action.get("action") == "goto" and any(
+                m in ("delivery", "address", "payment", "review", "summary") for m in milestones
+            ):
+                _u = (action.get("url") or "").lower()
+                if any(k in _u for k in ("koszyk", "logowanie", "login", "/cart", "basket")):
+                    print(f"[guard] blocked regressive goto -> {_u[:70]}")
+                    if recorded and recorded[-1].get("action") == "goto":
+                        recorded.pop()
+                    history.append({"note": "Do NOT navigate back to the cart or login page — you are "
+                                    "already on the delivery & payment step. Finish it HERE: make sure the "
+                                    "required 'Akceptuję regulamin sklepu' checkbox is CHECKED, then click "
+                                    "'Przejdź do podsumowania'."})
+                    browser.settle()
+                    continue
+
             if action.get("action") == "done":
                 browser.screenshot(os.path.join(runs_dir, f"{step:02d}-done.png"))
                 print(f"[done] {action.get('reason','')}")
