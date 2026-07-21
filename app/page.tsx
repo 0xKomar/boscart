@@ -46,6 +46,7 @@ type StageLive = { status: StageStatus; detail?: string };
 type PurchaseState =
   | { kind: "idle" }
   | { kind: "confirm"; offer: RankedOffer; command: string }
+  | { kind: "confirm_link"; url: string; host: string }
   | { kind: "working"; message: string; frame?: string; live?: boolean; milestone?: string; reached?: string[]; cacheHits?: number; tokens?: number; cost?: number }
   | { kind: "done"; reference: string; mode: string; title?: string }
   | { kind: "handoff"; title: string; seller: string; message: string; productUrl: string }
@@ -94,6 +95,29 @@ async function prepareReferenceImage(file: File): Promise<ReferenceImage> {
     throw new Error("Prepared image is still too large. Try a smaller image.");
   }
   return { dataUrl, name: file.name };
+}
+
+// Default checkout preferences handed to the browser agent's planner. Forces an
+// online payment method and blocks cash-on-delivery — otherwise the site
+// playbooks pick "za pobraniem" / "płatność przy odbiorze" as their no-card
+// default. The planner honors these when a page offers a choice.
+const CHECKOUT_PREFS: Record<string, string> = {
+  payment:
+    "Prefer an online payment method: BLIK, card (Karta płatnicza), or fast bank transfer (Przelewy24 / tpay / Szybki przelew / Przelew tradycyjny). NEVER choose cash on delivery — do not pick 'za pobraniem', 'płatność przy odbiorze', 'płatność przy odbiorze kurierowi', or any pay-on-delivery option.",
+  delivery: "Courier to the delivery address (Kurier / Dostawa na adres). Avoid pickup-point and parcel-locker pickers.",
+};
+
+// Pull the first http(s) link out of a chat message so a pasted product URL can
+// be handed straight to the browser agent instead of the product-Q&A path.
+function extractProductUrl(text: string): string | null {
+  const match = text.match(/https?:\/\/[^\s<>"']+/i);
+  if (!match) return null;
+  try {
+    const url = new URL(match[0]);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 // Checkout milestones shown as a live checklist in the agent preview dock.
@@ -448,7 +472,7 @@ function SearchComposer({
             }
           }}
           rows={compact ? 1 : 2}
-          placeholder={compact ? "Ask about this item or say: buy this one" : referenceImage ? "What should be similar — style, color, shape, or exact model?" : "A quiet keyboard under 300 PLN, compact, available in Poland"}
+          placeholder={compact ? "Ask, paste a product link, or say: buy this one" : referenceImage ? "What should be similar — style, color, shape, or exact model?" : "A quiet keyboard under 300 PLN, compact, available in Poland"}
         />
       </div>
       <div className="composer-controls">
@@ -1026,6 +1050,20 @@ function ResultsView({
                 <button className="primary-button" onClick={confirmPurchase}>{purchase.offer.source === "demo" ? "Confirm autopay" : "Buy with agent"}</button>
               </div>
             </>}
+            {purchase.kind === "confirm_link" && <>
+              <span className="purchase-confirm"><ShieldCheck weight="duotone" /></span>
+              <h2>Open this link?</h2>
+              <p className="purchase-link">{purchase.url}</p>
+              <div className="purchase-contract">
+                <span><small>Store</small><strong>{purchase.host}</strong></span>
+                <span><small>Checkout</small><strong>Browser agent</strong></span>
+              </div>
+              <small>Boscart opens this page, adds the product to the cart, fills your saved delivery details, and reaches the payment page. It stops before final payment for you to approve — no card is entered.</small>
+              <div className="purchase-actions">
+                <button className="secondary-button" onClick={dismissPurchase}>Cancel</button>
+                <button className="primary-button" onClick={confirmPurchase}>Buy with agent</button>
+              </div>
+            </>}
             {purchase.kind === "working" && <><SpinnerGap className="purchase-spinner spin" /><h2>Securing this purchase</h2><p>{purchase.message}</p><div className="purchase-progress" aria-hidden="true"><span /></div></>}
             {purchase.kind === "done" && <><span className="purchase-success"><Check weight="bold" /></span><h2>Order confirmed</h2>{purchase.title && <p>{purchase.title}</p>}<p className="purchase-reference">Reference: {purchase.reference}</p><small>{purchase.mode === "stripe_test" ? "Stripe test payment and test fulfillment" : purchase.mode === "demo_simulated" ? "Simulated demo order — no card charged, nothing shipped" : purchase.mode === "browser_agent" ? "Checkout completed on the store by the browser agent" : "Provider-confirmed order"}</small><button className="primary-button purchase-newsearch" onClick={dismissPurchase}><MagnifyingGlass weight="bold" />Start a new search</button></>}
             {purchase.kind === "blocked" && <><span className="purchase-blocked"><WarningCircle weight="fill" /></span><h2>Autopay unavailable</h2><p>{purchase.message}</p><small>No payment was created.</small></>}
@@ -1470,7 +1508,21 @@ export default function Home() {
 
   const executeCommand = async () => {
     const text = command.trim();
-    if (!text || !activeOffer) return;
+    if (!text) return;
+
+    // A pasted product link: drive the browser agent straight to it (after an
+    // explicit confirm), no search result required. Checked before everything
+    // else so a URL never gets treated as a product question.
+    const link = extractProductUrl(text);
+    if (link) {
+      let host = link;
+      try { host = new URL(link).hostname.replace(/^www\./, ""); } catch { /* keep raw link as label */ }
+      setPurchase({ kind: "confirm_link", url: link, host });
+      setCommand("");
+      return;
+    }
+
+    if (!activeOffer) return;
     const normalized = text.toLowerCase();
     if (normalized === "next" || normalized === "show next" || normalized === "next one") {
       moveOffer(1);
@@ -1524,6 +1576,11 @@ export default function Home() {
   };
 
   const confirmPurchase = async () => {
+    // Pasted-link checkout: no offer, drive the agent straight to the URL.
+    if (purchase.kind === "confirm_link") {
+      await runLinkCheckout(purchase.url, purchase.host);
+      return;
+    }
     if (purchase.kind !== "confirm") return;
     const { offer, command: approvedCommand } = purchase;
     // The user approved the buy. For any real store offer, run the Camoufox
@@ -1573,11 +1630,19 @@ export default function Home() {
     }
   };
 
-  // Automatic checkout on the merchant's own site via the Python browser agent.
-  const runBrowserCheckout = async (offer: RankedOffer) => {
+  // Automatic checkout on a merchant's own site via the Python browser agent.
+  // Shared by both entry points: a picked search result (runBrowserCheckout) and
+  // a pasted product link (confirm_link → here).
+  const driveBrowserCheckout = async (opts: {
+    url: string;
+    title: string;
+    sellerName: string;
+    productId?: string;
+    goal?: string;
+  }) => {
     const runId = crypto.randomUUID();
     const stages = [
-      `Opening ${offer.seller.name}`,
+      `Opening ${opts.sellerName}`,
       "Adding the item to the cart",
       "Filling your delivery details",
       "Reaching the payment page",
@@ -1624,9 +1689,11 @@ export default function Home() {
         productUrl: string;
         artifactsDir: string | null;
       }>("/api/purchase/browser-agent", {
-        url: offer.productUrl,
-        productId: offer.productId,
-        title: offer.title,
+        url: opts.url,
+        productId: opts.productId,
+        title: opts.title,
+        goal: opts.goal,
+        prefs: CHECKOUT_PREFS,
         runId,
         maxSteps: 40,
         timeoutMs: 240000,
@@ -1636,7 +1703,7 @@ export default function Home() {
       // review/pay page means the order is *prepared*, not purchased. Report that
       // honestly as "checkout ready", not "order confirmed".
       if (result.reachedCheckout) {
-        setPurchase({ kind: "handoff", title: offer.title, seller: offer.seller.name, message: result.reason, productUrl: result.productUrl });
+        setPurchase({ kind: "handoff", title: opts.title, seller: opts.sellerName, message: result.reason, productUrl: result.productUrl });
       } else {
         setPurchase({ kind: "blocked", message: result.reason || "The browser agent could not complete checkout.", code: result.outcome });
       }
@@ -1646,6 +1713,19 @@ export default function Home() {
       setPurchase({ kind: "blocked", message: errorMessage(caught), code: withCode.code });
     }
   };
+
+  const runBrowserCheckout = (offer: RankedOffer) =>
+    driveBrowserCheckout({ url: offer.productUrl, title: offer.title, sellerName: offer.seller.name, productId: offer.productId });
+
+  // Checkout on an arbitrary pasted product link — no offer object, so the goal
+  // is generic and the store host stands in for title/seller.
+  const runLinkCheckout = (url: string, host: string) =>
+    driveBrowserCheckout({
+      url,
+      title: `Product at ${host}`,
+      sellerName: host,
+      goal: "Add the product shown on this page to the cart and reach the order-review / payment page.",
+    });
 
   const setOfferRef = (offerId: string, node: HTMLElement | null) => {
     if (node) offerNodesRef.current.set(offerId, node);

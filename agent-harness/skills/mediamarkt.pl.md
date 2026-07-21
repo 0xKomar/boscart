@@ -19,7 +19,7 @@ Checkout URLs: cart `/pl/checkout`, login `/pl/checkout/login`, address `/pl/che
 - Tiles: **"Do sklepu"**, **"Punkt odbioru"** (pickup point / paczkomat), **"Kurier"** (courier to address). Pick the tile matching the user's delivery preference; if none set, choose **"Kurier"**. Then pick the shipping option (default **"Wysyłka standardowa"**, 0 zł). Use the map / pickup-point picker only if the preference is a pickup point.
 
 ## Payment ("Sposób płatności")
-- Methods: **BLIK**, **BLIK Płacę Później**, **Przelewy24**, **Karta płatnicza**, **Raty**, **PayPo**, **"Płatność przy odbiorze"**. Pick the method matching the user's payment preference; if none set, choose **"Płatność przy odbiorze"** (no card needed). Do NOT enter card numbers under stop_before_pay.
+- Methods: **BLIK**, **BLIK Płacę Później**, **Przelewy24**, **Karta płatnicza**, **Raty**, **PayPo**, **"Płatność przy odbiorze"**. Pick the method matching the user's payment preference; if none set, choose an online method — **BLIK** (or **Karta płatnicza**). Do NOT default to **"Płatność przy odbiorze"** (cash on delivery); only pick it if the buyer's preference explicitly asks for pay-on-delivery. Do NOT enter card numbers under stop_before_pay.
 
 ## STOP
 - Final step is **"Zamów"** / "Podsumowanie zamówienia". STOP before clicking **"Zamawiam i płacę"** — do not place the order.

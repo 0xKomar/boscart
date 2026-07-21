@@ -22,7 +22,7 @@ Distill the STABLE shape of this site's buy flow into a concise Markdown playboo
 - Checkout steps, in order (their visible labels).
 - Form fields: map each field label to the vault key to fill it (first_name, last_name, email, phone, street, house_number, zip, city, country). Note single vs split name/address fields.
 - Delivery: which option to pick. Prefer courier/home delivery; avoid map/pickup-point pickers when a simpler option exists.
-- Payment: a method needing no card (e.g. cash on delivery) if present; else list options.
+- Payment: list the available methods. Prefer an online method (BLIK / card / fast bank transfer). Do NOT default to cash on delivery ("za pobraniem" / "płatność przy odbiorze") — only pick it if the buyer's preference explicitly asks for it.
 - STOP: the EXACT text of the final place-order/pay button to stop before.
 - Gotchas: blocking overlays, chat widgets, re-selecting shipping after a payment change, etc.
 Rules: use TEXT and LABELS, never pixel coordinates or #ref numbers (they change between runs). Capture the durable map, not a play-by-play of the recon. Keep under ~1500 characters. Output raw Markdown, no code fences."""

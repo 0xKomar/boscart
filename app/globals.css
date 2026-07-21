@@ -474,6 +474,7 @@ img { display: block; max-width: 100%; }
 .purchase-contract span { min-width: 0; padding: 14px; background: var(--surface); }
 .purchase-contract small { margin: 0 0 5px; }
 .purchase-contract strong { display: block; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.purchase-link { max-width: 100%; margin: 6px auto 0; overflow-wrap: anywhere; word-break: break-all; font-size: 13px; color: var(--muted); }
 .purchase-actions { display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; margin-top: 26px; }
 .purchase-newsearch { width: 100%; margin-top: 26px; }
 

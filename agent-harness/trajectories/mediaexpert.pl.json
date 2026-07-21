@@ -1,0 +1,649 @@
+[
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "browsing",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "ZAAKCEPTUJ WSZYSTKIE",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "browsing",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "DO KOSZYKA",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "browsing",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "Dalej, przejdź do strony dobierz przydatne akcesoria",
+   "href": ""
+  }
+ },
+ {
+  "action": "goto",
+  "text": null,
+  "direction": null,
+  "url": "https://www.mediaexpert.pl/koszyk/lista",
+  "milestone": "browsing"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "cart",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO ZAMÓWIENIA",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "cart",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO ZAMÓWIENIA",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "cart",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO ZAMÓWIENIA",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "account",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "Kontynuuj bez logowania",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "click_xy",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "click_xy",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.zip}}",
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "input",
+   "type": "postcode",
+   "testid": "",
+   "name": "postcode",
+   "text": "__-___",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "submit",
+   "testid": "",
+   "name": "",
+   "text": "Zapisz",
+   "href": ""
+  }
+ },
+ {
+  "action": "wait",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "button",
+   "testid": "",
+   "name": "",
+   "text": "ZAPISZ",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "delivery",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO WYBORU PŁATNOŚCI",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "Szczegóły płatności BLIK",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO UZUPEŁNIANIA DANYCH",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO UZUPEŁNIANIA DANYCH",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO UZUPEŁNIANIA DANYCH",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "button",
+   "testid": "",
+   "name": "",
+   "text": "Zamknij dialog",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO UZUPEŁNIANIA DANYCH",
+   "href": ""
+  }
+ },
+ {
+  "action": "scroll",
+  "text": null,
+  "direction": "down",
+  "url": null,
+  "milestone": "payment"
+ },
+ {
+  "action": "click_xy",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment"
+ },
+ {
+  "action": "wait",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "payment",
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO UZUPEŁNIANIA DANYCH",
+   "href": ""
+  }
+ },
+ {
+  "action": "wait",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address"
+ },
+ {
+  "action": "type",
+  "text": "{{vault.first_name}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "",
+   "name": "first_name",
+   "text": "first_name",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.last_name}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "",
+   "name": "last_name",
+   "text": "last_name",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.email}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "email",
+   "testid": "",
+   "name": "email",
+   "text": "email",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.street}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "",
+   "name": "street",
+   "text": "street",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.house_number}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "",
+   "name": "house_number",
+   "text": "house_number",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.zip}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "",
+   "name": "postcode",
+   "text": "00-001",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.phone}}",
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "",
+   "name": "phone",
+   "text": "___ ___ ___",
+   "href": ""
+  }
+ },
+ {
+  "action": "scroll",
+  "text": null,
+  "direction": "down",
+  "url": null,
+  "milestone": "address"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "div",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "",
+   "href": ""
+  }
+ },
+ {
+  "action": "scroll",
+  "text": null,
+  "direction": "down",
+  "url": null,
+  "milestone": "address"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "button",
+   "type": "button",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO PODSUMOWANIA",
+   "href": ""
+  }
+ },
+ {
+  "action": "scroll",
+  "text": null,
+  "direction": "down",
+  "url": null,
+  "milestone": "address"
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "button",
+   "type": "button",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO PODSUMOWANIA",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "div",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "div",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "button",
+   "type": "button",
+   "testid": "",
+   "name": "",
+   "text": "PRZEJDŹ DO PODSUMOWANIA",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "milestone": "address",
+  "desc": {
+   "tag": "div",
+   "type": "",
+   "testid": "",
+   "name": "",
+   "text": "",
+   "href": ""
+  }
+ }
+]

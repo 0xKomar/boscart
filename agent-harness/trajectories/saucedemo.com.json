@@ -1,0 +1,156 @@
+[
+ {
+  "action": "type",
+  "text": "{{vault.username}}",
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "username",
+   "name": "user-name",
+   "text": "Username",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.password}}",
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "password",
+   "testid": "password",
+   "name": "password",
+   "text": "Password",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "submit",
+   "testid": "login-button",
+   "name": "login-button",
+   "text": "Login",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "add-to-cart-sauce-labs-backpack",
+   "name": "add-to-cart-sauce-labs-backpack",
+   "text": "Add to cart",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "a",
+   "type": "",
+   "testid": "shopping-cart-link",
+   "name": "",
+   "text": "1",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "checkout",
+   "name": "checkout",
+   "text": "Checkout",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.first_name}}",
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "firstName",
+   "name": "firstName",
+   "text": "First Name",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.last_name}}",
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "lastName",
+   "name": "lastName",
+   "text": "Last Name",
+   "href": ""
+  }
+ },
+ {
+  "action": "type",
+  "text": "{{vault.zip}}",
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "text",
+   "testid": "postalCode",
+   "name": "postalCode",
+   "text": "Zip/Postal Code",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "input",
+   "type": "submit",
+   "testid": "continue",
+   "name": "continue",
+   "text": "Continue",
+   "href": ""
+  }
+ },
+ {
+  "action": "click",
+  "text": null,
+  "direction": null,
+  "url": null,
+  "desc": {
+   "tag": "button",
+   "type": "",
+   "testid": "finish",
+   "name": "finish",
+   "text": "Finish",
+   "href": ""
+  }
+ }
+]
