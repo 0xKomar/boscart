@@ -457,8 +457,8 @@ function cleanResearch(result: ProductResearch, intent: ShoppingIntent): Product
 }
 
 export async function researchProductModels(intent: RefinedIntent, country: string): Promise<ProductResearch> {
-  if (intent.specificProduct || !process.env.OPENAI_API_KEY) {
-    return { category: intent.productCategory || "Product", summary: "Exact product supplied.", picks: [] };
+  if (!process.env.OPENAI_API_KEY) {
+    return { category: intent.productCategory || "Product", summary: "Product research was unavailable.", picks: [] };
   }
   try {
     const result = await responseJson<ProductResearch>({
@@ -475,7 +475,7 @@ export async function researchProductModels(intent: RefinedIntent, country: stri
         {
           role: "system",
           content:
-            "You are a lean product researcher. The buyer described a category, not an exact model. Research current products and select 4 to 6 diverse exact make-and-model options satisfying the request and budget. Mark exactly one model expert_pick: the model most consistently recommended by credible expert comparisons for this buyer's constraints. Mark every other model alternative. Do not pre-classify models as budget, value, premium, quality, cheapest, or best price; live store prices will determine cheapest later. Explain each model using concrete fit, features, and tradeoffs without category labels. Do not evaluate merchants, scams, seller reliability, checkout, or delivery. estimatedPriceMinor is only a market estimate in requested currency. referenceUrl must support the recommendation. searchQuery must target that exact model plus best price. Write all fields in concise English and never put Markdown links inside reason or summary. Never invent a model.",
+            "You are a lean product researcher. Research current products and return 5 to 6 distinct exact make-and-model options satisfying the buyer's request and budget. Never return fewer than 5 distinct models. If the buyer named an exact model, include it and add at least 4 relevant alternative models for comparison. Mark exactly one model expert_pick: the model most consistently recommended by credible expert comparisons for this buyer's constraints. Mark every other model alternative. Do not pre-classify models as budget, value, premium, quality, cheapest, or best price; live store prices will determine cheapest later. Explain each model using concrete fit, features, and tradeoffs without category labels. Do not evaluate merchants, scams, seller reliability, checkout, or delivery. estimatedPriceMinor is only a market estimate in requested currency. referenceUrl must support the recommendation. searchQuery must target that exact model plus best price. Write all fields in concise English and never put Markdown links inside reason or summary. Never invent a model.",
         },
         { role: "user", content: JSON.stringify({ country, intent }) },
       ],
@@ -484,7 +484,7 @@ export async function researchProductModels(intent: RefinedIntent, country: stri
           type: "json_schema",
           name: "product_model_research",
           strict: true,
-          schema: productResearchSchema(6, 4),
+          schema: productResearchSchema(6, 5),
         },
       },
     }, { attempts: 1, timeoutMs: 21_000 });
@@ -503,12 +503,12 @@ export async function suggestProductModels(intent: RefinedIntent): Promise<Produ
     const result = await responseJson<ProductResearch>({
       model: shoppingModel,
       reasoning: { effort: "low" },
-      max_output_tokens: 1200,
+      max_output_tokens: 1600,
       input: [
         {
           role: "system",
           content:
-            "You are a shopping fallback. Give up to 4 diverse, plausible exact product models for the buyer's request from your knowledge. Mark exactly one model expert_pick and every other model alternative. Do not label anything budget, value, premium, quality, cheapest, or best price. Do not claim current prices or availability. estimatedPriceMinor may be 0 when uncertain. Use an empty referenceUrl; the application will create a search link. If buyer specified one exact product, return that product as the single expert_pick. Never invent model names.",
+            "You are a shopping fallback. Return 5 to 6 distinct, plausible exact product models for the buyer's request from your knowledge; never return fewer than 5. If the buyer specified one exact product, include it and add at least 4 relevant alternatives. Mark exactly one model expert_pick and every other model alternative. Do not label anything budget, value, premium, quality, cheapest, or best price. Do not claim current prices or availability. estimatedPriceMinor may be 0 when uncertain. Use an empty referenceUrl; the application will create a search link. Never invent model names.",
         },
         { role: "user", content: JSON.stringify(intent) },
       ],
@@ -517,7 +517,7 @@ export async function suggestProductModels(intent: RefinedIntent): Promise<Produ
           type: "json_schema",
           name: "fallback_product_suggestions",
           strict: true,
-          schema: productResearchSchema(4, 1),
+          schema: productResearchSchema(6, 5),
         },
       },
     }, { attempts: 1, timeoutMs: 6_000 });
@@ -581,14 +581,14 @@ export async function searchOpenWeb(
   const result = await responseJson<{ offers: WebOffer[] }>({
     model: shoppingModel,
     reasoning: { effort: "low" },
-    max_output_tokens: 2800,
+    max_output_tokens: 3600,
     tools: [{
       type: "web_search",
       search_context_size: "low",
       user_location: { type: "approximate", country },
     }],
     tool_choice: "required",
-    input: `Find the lowest current prices from multiple online stores for these exact product targets: ${JSON.stringify(targets)}. Buyer request: ${intent.searchQuery}. Buyer country: ${country}.${siteHint} Return directly purchasable product pages only. The offer must be the exact target model, not a similar substitute. Include only prices and URLs visible in search results. Do not spend time judging merchant reliability, scams, reviews, checkout, or delivery. Set targetId to the matching target. Return up to 12 offers, with multiple stores per model when available.`,
+    input: `Find the lowest current prices from multiple online stores for these exact product targets: ${JSON.stringify(targets)}. Buyer request: ${intent.searchQuery}. Buyer country: ${country}.${siteHint} Return directly purchasable product pages only. The offer must be the exact target model, not a similar substitute. Include only prices and URLs visible in search results. Do not spend time judging merchant reliability, scams, reviews, checkout, or delivery. Set targetId to the matching target. Find at least one offer for every target before adding a second store for any target. Return up to 18 offers.`,
     text: {
       format: {
         type: "json_schema",
@@ -600,7 +600,7 @@ export async function searchOpenWeb(
           properties: {
             offers: {
               type: "array",
-              maxItems: 12,
+              maxItems: 18,
               items: {
                 type: "object",
                 additionalProperties: false,
@@ -982,9 +982,13 @@ export function rankOffersLocally(offers: Offer[], intent: ShoppingIntent, limit
   }
   const representatives = [...groups.values()]
     .map((group) => {
-      const confirmed = group.filter((item) => item.offer.availability === "in_stock");
-      const available = confirmed.length ? confirmed : group.filter((item) => item.offer.availability !== "out_of_stock");
-      const pool = available.length ? available : group;
+      // A researched suggestion fills a missing model, but must never replace a
+      // real store result for that same model just because its estimate is lower.
+      const live = group.filter((item) => item.offer.source !== "ai_suggestion");
+      const candidates = live.length ? live : group;
+      const confirmed = candidates.filter((item) => item.offer.availability === "in_stock");
+      const available = confirmed.length ? confirmed : candidates.filter((item) => item.offer.availability !== "out_of_stock");
+      const pool = available.length ? available : candidates;
       return pool.sort((a, b) => a.price - b.price || b.score - a.score)[0];
     })
     .sort((a, b) => (a.offer.recommendationOrder ?? 99) - (b.offer.recommendationOrder ?? 99) || b.score - a.score || a.price - b.price);

@@ -27,6 +27,7 @@ export const maxDuration = 60;
 const MAX_REFERENCE_IMAGE_LENGTH = 5_000_000;
 const CACHE_TTL_MS = 15 * 60_000;
 const MAX_CACHE_ENTRIES = 40;
+const MIN_PRODUCT_OPTIONS = 5;
 
 type SearchCacheEntry = {
   offers: RankedOffer[];
@@ -73,6 +74,38 @@ function dedupeOffers(offers: Offer[]) {
     seen.add(key);
     return true;
   });
+}
+
+function modelKey(value: string) {
+  return value.toLowerCase().replace(/\W/g, "").slice(0, 120);
+}
+
+function mergeResearch(primary: ProductResearch, fallback: ProductResearch): ProductResearch {
+  const seen = new Set<string>();
+  let expertAssigned = false;
+  const picks = [...primary.picks, ...fallback.picks].flatMap((pick) => {
+    const key = modelKey(pick.model);
+    if (!key || seen.has(key)) return [];
+    seen.add(key);
+    const kind = pick.kind === "expert_pick" && !expertAssigned ? "expert_pick" as const : "alternative" as const;
+    if (kind === "expert_pick") expertAssigned = true;
+    return [{ ...pick, kind }];
+  }).slice(0, 6);
+  if (!expertAssigned && picks[0]) picks[0] = { ...picks[0], kind: "expert_pick" };
+  return {
+    category: primary.category || fallback.category,
+    summary: primary.picks.length ? primary.summary : fallback.summary,
+    picks,
+  };
+}
+
+function buildOfferChoices(live: Offer[], intent: RefinedIntent, research?: ProductResearch) {
+  const suggestions = research?.picks.length ? fallbackSuggestionOffers(intent, research) : [];
+  const offers = rankOffersLocally([...live, ...suggestions], intent, 10);
+  return {
+    offers,
+    suggestionCount: offers.filter((offer) => offer.source === "ai_suggestion").length,
+  };
 }
 
 function hostMatchesDomain(host: string, domain: string) {
@@ -189,8 +222,10 @@ export async function POST(request: Request) {
         finalized = true;
         let offers: RankedOffer[];
         let sources = latestSources;
-        if (latestLive.length > 0) {
-          offers = rankOffersLocally(latestLive, latestIntent, 10);
+        const current = buildOfferChoices(latestLive, latestIntent, latestResearch);
+        if (current.offers.length >= MIN_PRODUCT_OPTIONS || (latestLive.length > 0 && !cached?.offers.length)) {
+          offers = current.offers;
+          sources = { ...latestSources, suggestions: current.suggestionCount };
         } else if (cached?.offers.length) {
           offers = cached.offers;
           sources = cached.sources;
@@ -230,21 +265,21 @@ export async function POST(request: Request) {
         send({ type: "stage", id: "clarify", status: "done", detail: "Enough detail to continue" });
 
         send({ type: "stage", id: "research", status: "active" });
-        if (latestIntent.specificProduct) {
-          latestResearch = { category: latestIntent.productCategory, summary: "Exact model supplied.", picks: [] };
-          send({ type: "stage", id: "research", status: "done", detail: "Exact model supplied — researching its best price" });
-        } else {
-          latestResearch = await researchProductModels(latestIntent, country);
+        latestResearch = await researchProductModels(latestIntent, country);
+        if (closed) return;
+        if (latestResearch.picks.length < MIN_PRODUCT_OPTIONS) {
+          const fallbackResearch = await suggestProductModels(latestIntent);
           if (closed) return;
-          send({
-            type: "stage",
-            id: "research",
-            status: "done",
-            detail: latestResearch.picks.length
-              ? `${latestResearch.picks.length} exact models selected by value and expert recommendations`
-              : "Continuing with the strongest available product search",
-          });
+          latestResearch = mergeResearch(latestResearch, fallbackResearch);
         }
+        send({
+          type: "stage",
+          id: "research",
+          status: "done",
+          detail: latestResearch.picks.length >= MIN_PRODUCT_OPTIONS
+            ? `${latestResearch.picks.length} distinct models selected for price comparison`
+            : "Model research was unavailable — continuing with live product search",
+        });
 
         const sites = defaultShoppingSites(country);
         const siteDomains = sites.map((site) => site.domain);
@@ -252,7 +287,21 @@ export async function POST(request: Request) {
         send({ type: "sites", sites });
 
         send({ type: "stage", id: "scan", status: "active" });
-        const googleQuery = latestResearch?.picks[0]?.searchQuery || latestIntent.searchQuery;
+        const googleTargets = latestResearch?.picks.length
+          ? latestResearch.picks.map((pick, order) => ({
+              query: pick.searchQuery,
+              model: pick.model,
+              kind: pick.kind,
+              reason: pick.reason,
+              order,
+            }))
+          : [{
+              query: latestIntent.searchQuery,
+              model: "",
+              kind: "alternative" as const,
+              reason: "Live price match for the requested product.",
+              order: 0,
+            }];
         const webPromise = process.env.OPENAI_API_KEY
           ? searchOpenWeb(latestIntent, country, siteDomains, latestResearch).catch((error) => {
               console.error("Online price search failed", error instanceof Error ? error.message : error);
@@ -260,22 +309,22 @@ export async function POST(request: Request) {
             })
           : Promise.resolve([] as Offer[]);
         const googlePromise = process.env.SERPAPI_API_KEY
-          ? searchGoogleShopping(googleQuery, country).catch((error) => {
-              console.error("Google Shopping search failed", error instanceof Error ? error.message : error);
-              return [] as Offer[];
-            })
+          ? Promise.all(googleTargets.slice(0, 6).map(async (target) => {
+              const results = await searchGoogleShopping(target.query, country).catch((error) => {
+                console.error(`Google Shopping search failed for ${target.model || target.query}`, error instanceof Error ? error.message : error);
+                return [] as Offer[];
+              });
+              return results.slice(0, 6).map((offer, index) => ({
+                ...offer,
+                recommendationKind: target.kind,
+                recommendationReason: target.reason,
+                recommendationModel: target.model || offer.title,
+                recommendationOrder: target.model ? target.order : index,
+              }));
+            })).then((groups) => groups.flat())
           : Promise.resolve([] as Offer[]);
-        const [online, rawGoogle] = await Promise.all([webPromise, googlePromise]);
+        const [online, google] = await Promise.all([webPromise, googlePromise]);
         if (closed) return;
-
-        const primaryPick = latestResearch?.picks[0];
-        const google = rawGoogle.map((offer, index) => ({
-          ...offer,
-          recommendationKind: primaryPick?.kind ?? "alternative" as const,
-          recommendationReason: primaryPick?.reason || "Live price match for the requested product.",
-          recommendationModel: primaryPick?.model || latestIntent.searchQuery,
-          recommendationOrder: primaryPick ? 0 : index,
-        }));
         let candidates = dedupeOffers([...online, ...google]);
 
         const available = candidates.filter((offer) => offer.availability !== "out_of_stock");
@@ -308,17 +357,18 @@ export async function POST(request: Request) {
             : "No live prices returned — preparing researched suggestions",
         });
 
-        if (latestLive.length === 0 && !latestResearch?.picks.length) {
-          latestResearch = await suggestProductModels(latestIntent);
-          if (closed) return;
-        }
-
         send({ type: "stage", id: "rank", status: "active" });
-        const offers = latestLive.length
-          ? rankOffersLocally(latestLive, latestIntent, 10)
-          : rankOffersLocally(fallbackSuggestionOffers(latestIntent, latestResearch), latestIntent, 10);
-        latestSources = { ...latestSources, suggestions: latestLive.length ? 0 : offers.length };
-        send({ type: "stage", id: "rank", status: "done", detail: latestLive.length ? `Best prices for ${offers.length} picks` : `${offers.length} researched picks ready` });
+        const choices = buildOfferChoices(latestLive, latestIntent, latestResearch);
+        const offers = choices.offers;
+        latestSources = { ...latestSources, suggestions: choices.suggestionCount };
+        send({
+          type: "stage",
+          id: "rank",
+          status: "done",
+          detail: choices.suggestionCount
+            ? `${offers.length} distinct options ready; ${choices.suggestionCount} still need a live price`
+            : `Best prices for ${offers.length} distinct options`,
+        });
 
         if (latestLive.length > 0) {
           const entry = { offers, intent: latestIntent, sources: latestSources, storedAt: Date.now() };

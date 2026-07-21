@@ -365,7 +365,12 @@ img { display: block; max-width: 100%; }
 .product-meta span { color: var(--muted); font-size: 11px; }
 .product-meta strong { overflow: hidden; color: var(--ink-soft); font-size: 13px; font-weight: 660; text-overflow: ellipsis; white-space: nowrap; }
 .product-meta > div:first-child strong { color: var(--ink); font-size: 24px; letter-spacing: -.04em; }
-.product-footer { display: flex; justify-content: space-between; gap: 16px; margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; }
+.offer-link-button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin-top: 22px; padding: 0 18px; border: 1px solid var(--accent-deep); border-radius: var(--pill-radius); color: #fff; background: var(--accent-deep); font-size: 12px; font-weight: 720; text-decoration: none; transition: transform .18s ease, background .2s ease, border-color .2s ease; }
+.offer-link-button:hover { border-color: color-mix(in srgb, var(--accent-deep) 82%, #000); background: color-mix(in srgb, var(--accent-deep) 82%, #000); transform: translateY(-1px); }
+.offer-link-button:active { transform: translateY(0) scale(.985); }
+.offer-link-button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 48%, transparent); outline-offset: 3px; }
+.offer-link-button svg { width: 16px; height: 16px; }
+.product-footer { display: flex; justify-content: space-between; gap: 16px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; }
 .result-card.active .product-footer span:first-child { color: var(--accent-deep); font-weight: 700; }
 .carousel-controls { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 5px; }
 .carousel-controls button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line); border-radius: var(--pill-radius); color: var(--ink-soft); background: var(--surface); }

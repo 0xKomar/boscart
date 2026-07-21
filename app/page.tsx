@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowSquareOut,
   ArrowUp,
   ArrowsIn,
   ArrowsOut,
@@ -814,6 +815,16 @@ function OfferCard({ offer, active, setRef }: { offer: RankedOffer; active: bool
           <div><span>Seller</span><strong>{offer.seller.name}</strong></div>
           <div><span>Delivery</span><strong>{offer.shippingEstimate}</strong></div>
         </div>
+        <a
+          className="offer-link-button"
+          href={offer.productUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Go to offer for ${offer.title} at ${offer.seller.name}`}
+        >
+          <span>Go to offer</span>
+          <ArrowSquareOut weight="bold" />
+        </a>
         <div className="product-footer">
           <span>{active ? "Current choice" : "Swipe to focus"}</span>
           {offer.rating > 0 ? <span>{offer.rating.toFixed(1)} rating</span> : <span>{offer.source === "ai_suggestion" ? "Research pick" : "Live offer"}</span>}
