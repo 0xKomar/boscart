@@ -10,7 +10,7 @@ import {
   ChatCircleDots,
   Check,
   CreditCard,
-  GlobeHemisphereWest,
+  ImageSquare,
   LockKey,
   MagnifyingGlass,
   MapPin,
@@ -51,7 +51,50 @@ type PurchaseState =
   | { kind: "handoff"; title: string; seller: string; message: string; productUrl: string }
   | { kind: "blocked"; message: string; code?: string };
 
-type ChatMessage = { id: string; role: "user" | "assistant"; text: string; offerTitle?: string };
+type ChatSource = { title: string; url: string };
+type ChatMessage = { id: string; role: "user" | "assistant"; text: string; offerTitle?: string; sources?: ChatSource[] };
+type ReferenceImage = { dataUrl: string; name: string };
+
+const REFERENCE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_DIMENSION = 1280;
+
+async function prepareReferenceImage(file: File): Promise<ReferenceImage> {
+  if (!REFERENCE_IMAGE_TYPES.has(file.type)) {
+    throw new Error("Use a JPG, PNG, or WebP reference image.");
+  }
+  if (file.size > MAX_REFERENCE_IMAGE_BYTES) {
+    throw new Error("Reference image must be 8 MB or smaller.");
+  }
+
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Could not read that image."));
+    reader.readAsDataURL(file);
+  });
+
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new window.Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error("Could not decode that image."));
+    element.src = source;
+  });
+
+  const scale = Math.min(1, MAX_REFERENCE_IMAGE_DIMENSION / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not prepare that image.");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.86);
+  if (dataUrl.length > 5_000_000) {
+    throw new Error("Prepared image is still too large. Try a smaller image.");
+  }
+  return { dataUrl, name: file.name };
+}
 
 // Checkout milestones shown as a live checklist in the agent preview dock.
 const CHECKOUT_STEPS = [
@@ -78,11 +121,9 @@ const blankProfile: BuyerProfile = {
 const PIPELINE: Array<{ id: string; label: string; agent: string }> = [
   { id: "understand", label: "Understanding your request", agent: "Intent agent" },
   { id: "clarify", label: "Checking for missing details", agent: "Clarifier agent" },
-  { id: "sites", label: "Scouting 20 storefronts", agent: "Site scout" },
-  { id: "scan", label: "Scanning stores for matches", agent: "Discovery agents" },
-  { id: "relevance", label: "Ranking by relevance", agent: "Relevance engine" },
-  { id: "rank", label: "Selecting the top 10", agent: "Selector agent" },
-  { id: "audit", label: "Auditing accuracy", agent: "Accuracy auditor" },
+  { id: "research", label: "Researching the best exact models", agent: "Product researcher" },
+  { id: "scan", label: "Finding the best prices across stores", agent: "Offer search" },
+  { id: "rank", label: "Organizing the strongest picks", agent: "Local ranking" },
 ];
 
 function money(amountMinor: number, currency: string) {
@@ -95,6 +136,16 @@ function money(amountMinor: number, currency: string) {
   } catch {
     return `${(amountMinor / 100).toFixed(2)} ${currency || "USD"}`;
   }
+}
+
+function offerImageSource(imageUrl: string | undefined, productUrl: string) {
+  const direct = imageUrl?.startsWith("https://") ? imageUrl : "";
+  if (productUrl.startsWith("https://")) {
+    const params = new URLSearchParams({ page: productUrl });
+    if (direct) params.set("src", direct);
+    return `/api/images/offer?${params.toString()}`;
+  }
+  return direct || imageUrl || "/product-placeholder.svg";
 }
 
 function errorMessage(error: unknown) {
@@ -347,6 +398,9 @@ function SearchComposer({
   onVoice,
   voiceActive = false,
   compact = false,
+  referenceImage,
+  onReferenceImage,
+  onReferenceImageError,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -357,44 +411,100 @@ function SearchComposer({
   onVoice?: () => void;
   voiceActive?: boolean;
   compact?: boolean;
+  referenceImage?: ReferenceImage | null;
+  onReferenceImage?: (image: ReferenceImage | null) => void;
+  onReferenceImageError?: (message: string) => void;
 }) {
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    const maxHeight = compact ? 160 : 220;
+    textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`;
+    textarea.style.overflowY = textarea.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [compact, referenceImage, value]);
+
   return (
     <div className={`search-composer ${compact ? "compact" : ""}`}>
-      <textarea
-        aria-label={compact ? "Shopping command" : "Shopping request"}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            onSubmit();
-          }
-        }}
-        rows={compact ? 1 : 2}
-        placeholder={compact ? "Ask about this item or say: buy this one" : "A quiet keyboard under 300 PLN, compact, available in Poland"}
-      />
-      <div className="composer-controls">
-        <DictationButton
-          active={recording}
-          disabled={transcribing || voiceActive}
-          onClick={onDictate}
-          label="Dictate request"
-        />
-        {onVoice && (
-          <button
-            className={`icon-action voice-launch ${voiceActive ? "active" : ""}`}
-            type="button"
-            onClick={onVoice}
-            disabled={transcribing || recording}
-            aria-pressed={voiceActive}
-            aria-label={voiceActive ? "Stop voice agent" : "Start voice agent"}
-          >
-            <Waveform weight={voiceActive ? "fill" : "bold"} />
-          </button>
+      <div className="composer-entry">
+        {referenceImage && (
+          <div className="reference-image" aria-label={`Reference image: ${referenceImage.name}`}>
+            <img src={referenceImage.dataUrl} alt="Product reference" />
+            <button type="button" onClick={() => onReferenceImage?.(null)} aria-label="Remove reference image"><X weight="bold" /></button>
+          </div>
         )}
-        <button className="submit-action" type="button" onClick={onSubmit} disabled={!value.trim() || transcribing} aria-label="Submit">
-          {transcribing ? <SpinnerGap className="spin" /> : <ArrowUp weight="bold" />}
-        </button>
+        <textarea
+          ref={textareaRef}
+          aria-label={compact ? "Shopping command" : "Shopping request"}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              onSubmit();
+            }
+          }}
+          rows={compact ? 1 : 2}
+          placeholder={compact ? "Ask about this item or say: buy this one" : referenceImage ? "What should be similar — style, color, shape, or exact model?" : "A quiet keyboard under 300 PLN, compact, available in Poland"}
+        />
+      </div>
+      <div className="composer-controls">
+        <div className="composer-controls-left">
+          {onReferenceImage && (
+            <>
+              <input
+                ref={imageInputRef}
+                hidden
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (!file) return;
+                  void prepareReferenceImage(file)
+                    .then((prepared) => onReferenceImage(prepared))
+                    .catch((caught) => onReferenceImageError?.(errorMessage(caught)));
+                }}
+              />
+              <button
+                className={`icon-action image-action ${referenceImage ? "active" : ""}`}
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                disabled={transcribing || recording}
+                aria-label={referenceImage ? "Replace reference image" : "Add reference image"}
+                title={referenceImage ? "Replace reference image" : "Add reference image"}
+              >
+                <ImageSquare weight={referenceImage ? "fill" : "bold"} />
+              </button>
+            </>
+          )}
+        </div>
+        <div className="composer-controls-right">
+          <DictationButton
+            active={recording}
+            disabled={transcribing || voiceActive}
+            onClick={onDictate}
+            label="Dictate request"
+          />
+          {onVoice && (
+            <button
+              className={`icon-action voice-launch ${voiceActive ? "active" : ""}`}
+              type="button"
+              onClick={onVoice}
+              disabled={transcribing || recording}
+              aria-pressed={voiceActive}
+              aria-label={voiceActive ? "Stop voice agent" : "Start voice agent"}
+            >
+              <Waveform weight={voiceActive ? "fill" : "bold"} />
+            </button>
+          )}
+          <button className="submit-action" type="button" onClick={onSubmit} disabled={(!value.trim() && !referenceImage) || transcribing} aria-label="Submit">
+            {transcribing ? <SpinnerGap className="spin" /> : <ArrowUp weight="bold" />}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -416,6 +526,9 @@ function HomeView({
   onPickAnswer,
   onSubmitAnswers,
   onSkipClarify,
+  referenceImage,
+  onReferenceImage,
+  onReferenceImageError,
 }: {
   account: AccountSnapshot;
   query: string;
@@ -432,17 +545,14 @@ function HomeView({
   onPickAnswer: (question: string, answer: string) => void;
   onSubmitAnswers: () => void;
   onSkipClarify: () => void;
+  referenceImage: ReferenceImage | null;
+  onReferenceImage: (image: ReferenceImage | null) => void;
+  onReferenceImageError: (message: string) => void;
 }) {
   const clarifying = clarify.length > 0;
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const firstName = account.profile?.fullName?.trim().split(/\s+/)[0] || "there";
-  const remembered = account.memory.recentPurchases[0] ?? account.memory.recentSearches[0];
-  const memoryLine = account.memory.recentPurchases[0]
-    ? `I remember you recently chose ${account.memory.recentPurchases[0]}. I’ll keep that context in mind.`
-    : remembered
-      ? `Last time you were looking for ${remembered}. I’ll use your saved preferences as extra context.`
-      : "As we shop together, I’ll remember your searches and purchases to make future suggestions more personal.";
   return (
     <main className="home-shell">
       <header className="app-header">
@@ -454,7 +564,7 @@ function HomeView({
       </header>
       <section className="search-hero">
         <h1>{clarifying ? "Help me narrow it down" : `${greeting}, ${firstName}`}</h1>
-        <p>{clarifying ? "Tap what fits, then search — or skip and I’ll use my best guess." : memoryLine}</p>
+        {clarifying && <p>Tap what fits, then search — or skip and I’ll use my best guess.</p>}
         {clarifying && (
           <ClarifyTiles
             questions={clarify}
@@ -473,12 +583,10 @@ function HomeView({
           onDictate={onDictate}
           onVoice={onVoice}
           voiceActive={voiceActive}
+          referenceImage={referenceImage}
+          onReferenceImage={onReferenceImage}
+          onReferenceImageError={onReferenceImageError}
         />
-        <div className="source-row" aria-label="Search sources">
-          <span><GlobeHemisphereWest weight="duotone" />20-store scan</span>
-          <span><Sparkle weight="duotone" />Multi-agent ranking</span>
-          <span><ShieldCheck weight="duotone" />Accuracy audit</span>
-        </div>
       </section>
     </main>
   );
@@ -533,7 +641,7 @@ function SearchingView({
       <header className="app-header"><Brand /><span className="secure-label"><ShieldCheck />Protected search</span></header>
       <section className="searching-content">
         <div className="search-orbit"><MagnifyingGlass weight="bold" /><span /></div>
-        <h1>Running your search agents</h1>
+        <h1>Researching products and prices</h1>
         <p className="searching-query">{understanding || query}</p>
         <div className="pipeline-card">
           <div className="pipeline-head">
@@ -555,7 +663,7 @@ function SearchingView({
                   <div className="stage-body">
                     <div className="stage-head"><span className="stage-label">{item.label}</span><span className="stage-agent">{item.agent}</span></div>
                     {stages[item.id]?.detail && <span className="stage-substep">{stages[item.id]?.detail}</span>}
-                    {item.id === "sites" && sites.length > 0 && (live === "active" || live === "done") && (
+                    {item.id === "scan" && sites.length > 0 && (live === "active" || live === "done") && (
                       <div className="site-grid" aria-label="Candidate storefronts">
                         {sites.map((site, index) => (
                           <SiteChip key={`${site.domain}-${index}`} site={site} state={chipState(site.domain, index)} />
@@ -624,27 +732,45 @@ function ClarifyTiles({
 }
 
 function OfferCard({ offer, active, setRef }: { offer: RankedOffer; active: boolean; setRef: (node: HTMLElement | null) => void }) {
+  const originalImage = offer.imageUrl || "/product-placeholder.svg";
+  const imageSrc = offerImageSource(originalImage, offer.productUrl);
   return (
     <article className={`result-card ${active ? "active" : ""}`} ref={setRef} data-offer-id={offer.offerId} aria-label={`${offer.title} from ${offer.seller.name}`}>
       <div className="product-image-wrap">
         <img
-          src={offer.imageUrl || "/product-placeholder.svg"}
+          src={imageSrc}
           alt={offer.title}
           className="product-image"
-          loading="lazy"
+          loading={active ? "eager" : "lazy"}
+          fetchPriority={active ? "high" : "auto"}
           referrerPolicy="no-referrer"
           onError={(event) => {
             const img = event.currentTarget;
             if (img.src.endsWith("/product-placeholder.svg")) return;
+            if (originalImage.startsWith("https://") && img.dataset.fallback !== "direct") {
+              img.dataset.fallback = "direct";
+              img.src = originalImage;
+              return;
+            }
             img.src = "/product-placeholder.svg";
           }}
         />
       </div>
       <div className="product-copy">
         <div className="product-source">
-          <span>{offer.source === "shopify_ucp" ? "Shopify" : offer.source === "google_shopping" ? "Google Shopping" : "Online store"}</span>
+          <span>{offer.source === "shopify_ucp" ? "Shopify" : offer.source === "google_shopping" ? "Google Shopping" : offer.source === "ai_suggestion" ? "Researched pick" : "Online store"}</span>
           <span>{offer.matchScore}% match</span>
         </div>
+        {offer.offerBadges && offer.offerBadges.length > 0 && (
+          <div className="recommendation-badges">
+            {offer.offerBadges.map((badge) => (
+              <div className={`recommendation-badge ${badge}`} key={badge}>
+                <Sparkle weight="fill" />
+                <span>{badge === "cheapest" ? "Cheapest" : "Most recommended"}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <h2>{offer.title}</h2>
         <p className="match-reason">{offer.matchReason}</p>
         {offer.accuracyVerdict && (
@@ -657,13 +783,16 @@ function OfferCard({ offer, active, setRef }: { offer: RankedOffer; active: bool
           </div>
         )}
         <div className="product-meta">
-          <div><span>Price</span><strong>{money(offer.price.amountMinor, offer.price.currency)}</strong></div>
+          <div>
+            <span>{offer.priceIsEstimate ? "Est. price" : "Price"}</span>
+            <strong>{offer.price.amountMinor > 0 ? `${offer.priceIsEstimate ? "~" : ""}${money(offer.price.amountMinor, offer.price.currency)}` : "Price unavailable"}</strong>
+          </div>
           <div><span>Seller</span><strong>{offer.seller.name}</strong></div>
           <div><span>Delivery</span><strong>{offer.shippingEstimate}</strong></div>
         </div>
         <div className="product-footer">
           <span>{active ? "Current choice" : "Swipe to focus"}</span>
-          {offer.rating > 0 ? <span>{offer.rating.toFixed(1)} rating</span> : <span>Live offer</span>}
+          {offer.rating > 0 ? <span>{offer.rating.toFixed(1)} rating</span> : <span>{offer.source === "ai_suggestion" ? "Research pick" : "Live offer"}</span>}
         </div>
       </div>
     </article>
@@ -773,9 +902,9 @@ function ResultsView({
       <section className="results-intro">
         <div><h1>Best {offers.length} matches</h1><p>{intent?.summary}</p></div>
         <div className="source-summary">
-          <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers</span>
-          <span>Multi-agent ranked</span>
-          <span>Accuracy audited</span>
+          <span>{(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0) > 0 ? `${(sources?.onlineAgent ?? 0) + (sources?.googleShopping ?? 0)} web offers` : `${sources?.suggestions ?? offers.length} researched picks`}</span>
+          <span>Models researched</span>
+          <span>Best-price ranked</span>
         </div>
       </section>
       {offers.length > 0 ? (
@@ -812,6 +941,13 @@ function ResultsView({
               <div key={message.id} className={`chat-bubble ${message.role}`}>
                 {message.role === "user" && message.offerTitle && <span className="chat-bubble-tag">{message.offerTitle}</span>}
                 <span>{message.text}</span>
+                {message.role === "assistant" && message.sources && message.sources.length > 0 && (
+                  <span className="chat-sources">
+                    {message.sources.map((source) => (
+                      <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                    ))}
+                  </span>
+                )}
               </div>
             ))}
             {asking && (
@@ -825,12 +961,18 @@ function ResultsView({
           <div className="chat-context" aria-label={`Chatting about ${activeOffer.title}`}>
             <span className="chat-context-thumb" key={activeOffer.offerId}>
               <img
-                src={activeOffer.imageUrl || "/product-placeholder.svg"}
+                src={offerImageSource(activeOffer.imageUrl, activeOffer.productUrl)}
                 alt=""
                 referrerPolicy="no-referrer"
                 onError={(event) => {
                   const img = event.currentTarget;
-                  if (!img.src.endsWith("/product-placeholder.svg")) img.src = "/product-placeholder.svg";
+                  if (img.src.endsWith("/product-placeholder.svg")) return;
+                  if (activeOffer.imageUrl?.startsWith("https://") && img.dataset.fallback !== "direct") {
+                    img.dataset.fallback = "direct";
+                    img.src = activeOffer.imageUrl;
+                    return;
+                  }
+                  img.src = "/product-placeholder.svg";
                 }}
               />
               <span className="chat-context-badge"><ChatCircleDots weight="fill" /></span>
@@ -970,6 +1112,7 @@ export default function Home() {
   const [purchase, setPurchase] = useState<PurchaseState>({ kind: "idle" });
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [asking, setAsking] = useState(false);
+  const [referenceImage, setReferenceImage] = useState<ReferenceImage | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -1101,8 +1244,12 @@ export default function Home() {
     setView("home");
   };
 
-  const runSearch = async (requestedQuery: string, answers: ClarifyAnswer[] = []): Promise<RankedOffer[]> => {
-    const text = requestedQuery.trim();
+  const runSearch = async (
+    requestedQuery: string,
+    answers: ClarifyAnswer[] = [],
+    image: ReferenceImage | null = null,
+  ): Promise<RankedOffer[]> => {
+    const text = requestedQuery.trim() || (image ? "Find products like this reference image" : "");
     if (!text) return [];
     setError("");
     setChat([]);
@@ -1170,7 +1317,12 @@ export default function Home() {
       const response = await fetch("/api/discovery/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query: text, country: account?.profile?.country ?? "PL", answers }),
+        body: JSON.stringify({
+          query: text,
+          country: account?.profile?.country ?? "PL",
+          answers,
+          referenceImage: image?.dataUrl,
+        }),
       });
       if (!response.ok || !response.body) {
         const data = (await response.json().catch(() => ({}))) as { error?: string };
@@ -1201,6 +1353,7 @@ export default function Home() {
         setCommand("");
         setView("home");
       } else {
+        setReferenceImage(null);
         setCommand("");
         setView("results");
         if (!gotOffers && !pipelineError) setError("No verified offers found. Try broader wording.");
@@ -1253,11 +1406,11 @@ export default function Home() {
     const answers = clarify
       .map((q) => ({ question: q.question, answer: clarifyAnswers[q.question] }))
       .filter((a): a is ClarifyAnswer => Boolean(a.answer));
-    void runSearch(query, answers.length ? answers : [{ question: "preferences", answer: "no preference" }]);
+    void runSearch(query, answers.length ? answers : [{ question: "preferences", answer: "no preference" }], referenceImage);
   };
 
   const skipClarify = () => {
-    void runSearch(query, [{ question: "preferences", answer: "search with best guess" }]);
+    void runSearch(query, [{ question: "preferences", answer: "search with best guess" }], referenceImage);
   };
 
   const finishRecording = async (target: "query" | "command", blob: Blob) => {
@@ -1351,8 +1504,18 @@ export default function Home() {
     setChat((prev) => [...prev, { id: crypto.randomUUID(), role: "user", text: question, offerTitle: activeOffer.title }]);
     setAsking(true);
     try {
-      const data = await jsonRequest<{ answer: string }>("/api/products/ask", { question, offer: activeOffer });
-      setChat((prev) => [...prev, { id: crypto.randomUUID(), role: "assistant", text: data.answer }]);
+      const data = await jsonRequest<{ answer: string; sources?: ChatSource[] }>("/api/products/ask", {
+        question,
+        offer: activeOffer,
+        country: account?.profile?.country ?? "PL",
+        history: chat.slice(-8).map(({ role, text, offerTitle }) => ({ role, text, offerTitle })),
+      });
+      setChat((prev) => [...prev, {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        text: data.answer,
+        sources: data.sources,
+      }]);
     } catch (caught) {
       setChat((prev) => [...prev, { id: crypto.randomUUID(), role: "assistant", text: errorMessage(caught) }]);
     } finally {
@@ -1501,9 +1664,9 @@ export default function Home() {
     <>
       {view === "details" && <DetailsOnboarding initial={account.profile ?? blankProfile} busy={busy} error={error} onSubmit={(profile) => void saveProfile(profile)} />}
       {view === "payment" && <PaymentOnboarding account={account} busy={busy} error={error} onBack={() => setView("details")} onConnect={() => void connectPayment()} onPreview={previewApp} />}
-      {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} onVoice={() => { if (voice.active) voice.stop(); else void voice.start(); }} voiceActive={voice.active && voice.mode === "search"} clarify={clarify} clarifyAnswers={clarifyAnswers} onPickAnswer={pickClarifyAnswer} onSubmitAnswers={submitClarifyAnswers} onSkipClarify={skipClarify} />}
+      {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query, [], referenceImage)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} onVoice={() => { if (voice.active) voice.stop(); else void voice.start(); }} voiceActive={voice.active && voice.mode === "search"} clarify={clarify} clarifyAnswers={clarifyAnswers} onPickAnswer={pickClarifyAnswer} onSubmitAnswers={submitClarifyAnswers} onSkipClarify={skipClarify} referenceImage={referenceImage} onReferenceImage={(image) => { setReferenceImage(image); setError(""); }} onReferenceImageError={setError} />}
       {view === "searching" && <SearchingView query={query} understanding={understanding} stages={stageState} sites={sites} matched={matched} />}
-      {view === "results" && <ResultsView offers={offers} activeOffer={activeOffer} intent={intent} sources={sources} command={command} setCommand={setCommand} onCommand={() => void executeCommand()} onNewSearch={() => { voice.stop(); setClarify([]); setError(""); setView("home"); }} onAccount={() => setAccountOpen(true)} recording={recordingTarget === "command"} transcribing={transcribing} onDictate={() => void toggleDictation("command")} onVoice={() => { if (voice.active) voice.stop(); else void voice.startAsk(() => ({ offers: offersContextRef.current, activeOfferId: activeOfferIdRef.current })); }} voiceAsking={voice.active} voiceLine={voice.caption} voiceHeard={voice.heard} voiceStatus={voice.status} setOfferRef={setOfferRef} onPrevious={() => moveOffer(-1)} onNext={() => moveOffer(1)} purchase={purchase} paymentLabel={account?.payment.connected ? `${account.payment.brand ?? "Card"} •••• ${account.payment.last4 ?? "••••"}` : undefined} confirmPurchase={() => void confirmPurchase()} dismissPurchase={() => {
+      {view === "results" && <ResultsView offers={offers} activeOffer={activeOffer} intent={intent} sources={sources} command={command} setCommand={setCommand} onCommand={() => void executeCommand()} onNewSearch={() => { voice.stop(); setClarify([]); setReferenceImage(null); setError(""); setView("home"); }} onAccount={() => setAccountOpen(true)} recording={recordingTarget === "command"} transcribing={transcribing} onDictate={() => void toggleDictation("command")} onVoice={() => { if (voice.active) voice.stop(); else void voice.startAsk(() => ({ offers: offersContextRef.current, activeOfferId: activeOfferIdRef.current })); }} voiceAsking={voice.active} voiceLine={voice.caption} voiceHeard={voice.heard} voiceStatus={voice.status} setOfferRef={setOfferRef} onPrevious={() => moveOffer(-1)} onNext={() => moveOffer(1)} purchase={purchase} paymentLabel={account?.payment.connected ? `${account.payment.brand ?? "Card"} •••• ${account.payment.last4 ?? "••••"}` : undefined} confirmPurchase={() => void confirmPurchase()} dismissPurchase={() => {
         const wasDone = purchase.kind === "done" || purchase.kind === "handoff";
         setPurchase({ kind: "idle" });
         if (wasDone) { setChat([]); setCommand(""); setView("home"); }

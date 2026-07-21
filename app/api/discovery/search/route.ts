@@ -1,45 +1,86 @@
 import { searchGoogleShopping } from "@/lib/google-shopping";
-import { mockOffers } from "@/lib/mock-products";
 import {
-  auditOffers,
   clarifyingQuestions,
   configuredShoppingModel,
-  matchByEmbedding,
-  pickWebsites,
-  rankOffers,
+  defaultShoppingSites,
+  fallbackSuggestionOffers,
+  rankOffersLocally,
+  researchProductModels,
   searchOpenWeb,
+  suggestProductModels,
   understandQuery,
 } from "@/lib/openai-shopping";
-import { prioritizeOffersWithImages } from "@/lib/og-image";
-import type { ClarifyAnswer, Offer, SearchEvent } from "@/lib/types";
+import type {
+  ClarifyAnswer,
+  Offer,
+  ProductResearch,
+  RankedOffer,
+  RefinedIntent,
+  SearchEvent,
+  SearchSources,
+} from "@/lib/types";
 import { getAccount, rememberForAccount } from "@/lib/account-store";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+const MAX_REFERENCE_IMAGE_LENGTH = 5_000_000;
+const CACHE_TTL_MS = 15 * 60_000;
+const MAX_CACHE_ENTRIES = 40;
+
+type SearchCacheEntry = {
+  offers: RankedOffer[];
+  intent: RefinedIntent;
+  sources: SearchSources;
+  storedAt: number;
+};
+
+const searchCache = new Map<string, SearchCacheEntry>();
+
+function cacheKey(query: string, country: string) {
+  return `${country}:${query.toLowerCase().replace(/\s+/g, " ").trim()}`;
+}
+
+function getCached(query: string, country: string) {
+  const key = cacheKey(query, country);
+  const cached = searchCache.get(key);
+  if (!cached) return null;
+  if (Date.now() - cached.storedAt > CACHE_TTL_MS) {
+    searchCache.delete(key);
+    return null;
+  }
+  return cached;
+}
+
+function storeCached(query: string, country: string, entry: SearchCacheEntry) {
+  searchCache.set(cacheKey(query, country), entry);
+  if (searchCache.size <= MAX_CACHE_ENTRIES) return;
+  const oldest = [...searchCache.entries()].sort((a, b) => a[1].storedAt - b[1].storedAt)[0]?.[0];
+  if (oldest) searchCache.delete(oldest);
+}
+
+function parseReferenceImage(value: unknown) {
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value !== "string" || value.length > MAX_REFERENCE_IMAGE_LENGTH) return null;
+  return /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
+}
+
 function dedupeOffers(offers: Offer[]) {
   const seen = new Set<string>();
   return offers.filter((offer) => {
-    const key = `${offer.title.toLowerCase().replace(/\W/g, "").slice(0, 60)}:${offer.seller.domain}`;
+    const key = `${offer.title.toLowerCase().replace(/\W/g, "").slice(0, 80)}:${offer.seller.domain}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
-// True when an offer's seller host belongs to a scouted storefront domain —
-// either the bare domain itself or a subdomain of it (www.x-kom.pl → x-kom.pl).
-// Deliberately one-directional: the scouted domain must be a suffix of the host,
-// never the reverse (the old `domain.endsWith(host)` check mis-attributed hosts
-// like kom.pl to x-kom.pl).
 function hostMatchesDomain(host: string, domain: string) {
   const h = host.toLowerCase();
   const d = domain.toLowerCase();
   return h === d || h.endsWith(`.${d}`);
 }
 
-// Count how many returned offers came from each scouted storefront, so the UI
-// can mark which sites actually yielded matches.
 function matchesBySite(offers: Offer[], sites: string[]) {
   const counts: Record<string, number> = {};
   for (const domain of sites) counts[domain] = 0;
@@ -50,19 +91,46 @@ function matchesBySite(offers: Offer[], sites: string[]) {
   return counts;
 }
 
+function defaultIntent(query: string, country: string): RefinedIntent {
+  return {
+    searchQuery: query,
+    summary: query,
+    maxPriceMinor: null,
+    currency: country === "PL" ? "PLN" : country === "GB" ? "GBP" : country === "DE" ? "EUR" : "USD",
+    priorities: ["request match", "price-to-quality", "best available price"],
+    readyForSearch: true,
+    understanding: `Looking for ${query}.`,
+    specificProduct: false,
+    productCategory: "Product",
+  };
+}
+
+async function accountWithShortWait() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      getAccount().catch(() => null),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 800); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function POST(request: Request) {
-  const account = await getAccount();
   const body = (await request.json().catch(() => ({}))) as {
     query?: string;
     country?: string;
     answers?: ClarifyAnswer[];
+    referenceImage?: string;
   };
   const query = String(body.query ?? "").trim();
   const country = String(body.country ?? "PL").trim().toUpperCase();
+  const referenceImage = parseReferenceImage(body.referenceImage);
   const answers = Array.isArray(body.answers)
     ? body.answers
-        .filter((a) => a && typeof a.question === "string" && typeof a.answer === "string")
-        .map((a) => ({ question: a.question.slice(0, 200), answer: a.answer.slice(0, 200) }))
+        .filter((answer) => answer && typeof answer.question === "string" && typeof answer.answer === "string")
+        .map((answer) => ({ question: answer.question.slice(0, 200), answer: answer.answer.slice(0, 200) }))
         .slice(0, 5)
     : [];
 
@@ -72,19 +140,36 @@ export async function POST(request: Request) {
   if (!/^[A-Z]{2}$/.test(country)) {
     return Response.json({ error: "Invalid country" }, { status: 400 });
   }
+  if (referenceImage === null) {
+    return Response.json({ error: "Reference image must be a JPG, PNG, or WebP under 5 MB." }, { status: 400 });
+  }
+
+  const account = await accountWithShortWait();
   const memoryContext = account
     ? `Recent searches: ${account.memory.recentSearches.join("; ") || "none"}. Recent purchases: ${account.memory.recentPurchases.join("; ") || "none"}.`
     : "No previous shopping history.";
 
   const encoder = new TextEncoder();
   let closed = false;
-  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   request.signal.addEventListener("abort", () => { closed = true; }, { once: true });
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      // The buyer may navigate away or abort mid-search. Once the controller is
-      // closed/cancelled, enqueue throws "Controller is already closed"; guard
-      // every write so a disconnect ends the run quietly instead of erroring.
+      let finalized = false;
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+      let latestIntent = defaultIntent(query, country);
+      let latestResearch: ProductResearch | undefined;
+      let latestLive: Offer[] = [];
+      let latestSources: SearchSources = {
+        shopify: 0,
+        googleShopping: 0,
+        onlineAgent: 0,
+        sitesScanned: 0,
+        model: configuredShoppingModel,
+        suggestions: 0,
+      };
+      const cached = getCached(query, country);
+
       const send = (event: SearchEvent) => {
         if (closed) return;
         try {
@@ -93,188 +178,163 @@ export async function POST(request: Request) {
           closed = true;
         }
       };
-      const finish = () => {
+      const close = () => {
         if (closed) return;
         closed = true;
         if (deadlineTimer) clearTimeout(deadlineTimer);
-        try { controller.close(); } catch { /* already closed by cancel */ }
+        try { controller.close(); } catch { /* client already left */ }
+      };
+      const finishWithBest = () => {
+        if (closed || finalized) return;
+        finalized = true;
+        let offers: RankedOffer[];
+        let sources = latestSources;
+        if (latestLive.length > 0) {
+          offers = rankOffersLocally(latestLive, latestIntent, 10);
+        } else if (cached?.offers.length) {
+          offers = cached.offers;
+          sources = cached.sources;
+        } else {
+          const suggestions = fallbackSuggestionOffers(latestIntent, latestResearch);
+          offers = rankOffersLocally(suggestions, latestIntent, 10);
+          sources = { ...latestSources, suggestions: suggestions.length };
+        }
+        send({ type: "offers", offers, intent: latestIntent, sources });
+        send({ type: "done" });
+        close();
       };
 
-      // Leave enough time for the terminal events to flush before the route's
-      // 60-second platform limit. Individual provider calls also carry their own
-      // shorter timeouts and fall back when possible.
-      deadlineTimer = setTimeout(() => {
-        if (closed) return;
-        send({ type: "error", message: "Search took too long. Try again with a more specific request." });
-        send({ type: "done" });
-        finish();
-      }, 52_000);
+      // Vercel still enforces maxDuration=60. This is a graceful circuit breaker:
+      // return live, cached, researched, or suggestion cards instead of an error.
+      deadlineTimer = setTimeout(finishWithBest, 50_000);
 
       try {
-        // Agent 1 — understand and reframe the request.
         send({ type: "stage", id: "understand", status: "active" });
-        const refined = await understandQuery(query, answers, country, memoryContext);
+        latestIntent = await understandQuery(query, answers, country, memoryContext, referenceImage);
         if (closed) return;
-        if (account) {
-          await rememberForAccount(account.id, { search: refined.summary || query }).catch(() => undefined);
-        }
-        if (closed) return;
-        send({ type: "reframe", refined });
-        send({ type: "stage", id: "understand", status: "done", detail: refined.understanding });
+        if (account) void rememberForAccount(account.id, { search: latestIntent.summary || query }).catch(() => undefined);
+        send({ type: "reframe", refined: latestIntent });
+        send({ type: "stage", id: "understand", status: "done", detail: latestIntent.understanding });
 
-        // Agent 2 — clarify. If the request is still too vague and the buyer has
-        // not answered yet, ask questions and stop here. The UI shows them as
-        // tiles above the search bar and re-runs the search with the answers.
         send({ type: "stage", id: "clarify", status: "active" });
-        if (!refined.readyForSearch && answers.length === 0) {
-          const questions = await clarifyingQuestions(refined, query);
+        if (!latestIntent.readyForSearch && answers.length === 0) {
+          const questions = await clarifyingQuestions(latestIntent, query);
           if (closed) return;
           send({ type: "clarify", questions });
           send({ type: "stage", id: "clarify", status: "done" });
           send({ type: "done" });
-          finish();
+          finalized = true;
+          close();
           return;
         }
-        send({ type: "stage", id: "clarify", status: "done", detail: "Request is specific enough" });
+        send({ type: "stage", id: "clarify", status: "done", detail: "Enough detail to continue" });
 
-        // Agent 3 — scout 20 candidate storefronts.
-        send({ type: "stage", id: "sites", status: "active" });
-        const sites = await pickWebsites(refined, country);
-        if (closed) return;
+        send({ type: "stage", id: "research", status: "active" });
+        if (latestIntent.specificProduct) {
+          latestResearch = { category: latestIntent.productCategory, summary: "Exact model supplied.", picks: [] };
+          send({ type: "stage", id: "research", status: "done", detail: "Exact model supplied — researching its best price" });
+        } else {
+          latestResearch = await researchProductModels(latestIntent, country);
+          if (closed) return;
+          send({
+            type: "stage",
+            id: "research",
+            status: "done",
+            detail: latestResearch.picks.length
+              ? `${latestResearch.picks.length} exact models selected by value and expert recommendations`
+              : "Continuing with the strongest available product search",
+          });
+        }
+
+        const sites = defaultShoppingSites(country);
+        const siteDomains = sites.map((site) => site.domain);
+        latestSources = { ...latestSources, sitesScanned: sites.length };
         send({ type: "sites", sites });
-        send({ type: "stage", id: "sites", status: "done", detail: `${sites.length} storefronts to scan` });
 
-        // Discovery agents — scan the web (biased to the scouted sites) plus
-        // Google Shopping when configured.
         send({ type: "stage", id: "scan", status: "active" });
-        const siteDomains = sites.map((s) => s.domain);
+        const googleQuery = latestResearch?.picks[0]?.searchQuery || latestIntent.searchQuery;
         const webPromise = process.env.OPENAI_API_KEY
-          ? searchOpenWeb(refined, country, siteDomains).catch((error) => {
-              console.error("Online shopping agent failed", error instanceof Error ? error.message : error);
+          ? searchOpenWeb(latestIntent, country, siteDomains, latestResearch).catch((error) => {
+              console.error("Online price search failed", error instanceof Error ? error.message : error);
               return [] as Offer[];
             })
           : Promise.resolve([] as Offer[]);
         const googlePromise = process.env.SERPAPI_API_KEY
-          ? searchGoogleShopping(refined.searchQuery, country).catch((error) => {
-              console.error("Google Shopping discovery failed", error instanceof Error ? error.message : error);
+          ? searchGoogleShopping(googleQuery, country).catch((error) => {
+              console.error("Google Shopping search failed", error instanceof Error ? error.message : error);
               return [] as Offer[];
             })
           : Promise.resolve([] as Offer[]);
-        const [online, google] = await Promise.all([webPromise, googlePromise]);
+        const [online, rawGoogle] = await Promise.all([webPromise, googlePromise]);
         if (closed) return;
+
+        const primaryPick = latestResearch?.picks[0];
+        const google = rawGoogle.map((offer, index) => ({
+          ...offer,
+          recommendationKind: primaryPick?.kind ?? "alternative" as const,
+          recommendationReason: primaryPick?.reason || "Live price match for the requested product.",
+          recommendationModel: primaryPick?.model || latestIntent.searchQuery,
+          recommendationOrder: primaryPick ? 0 : index,
+        }));
         let candidates = dedupeOffers([...online, ...google]);
 
-        // Relevance gates (no network) before the availability probe:
-        //  • drop model-flagged out-of-stock offers;
-        //  • drop offers that blow the budget — same currency only (no FX), with
-        //    a 10% tolerance so a marginally-over listing still competes;
-        //  • hard-bias to the scouted storefronts: if enough offers come from
-        //    vetted domains, keep only those, otherwise fall back to all so the
-        //    result set is never starved.
-        candidates = candidates.filter((offer) => offer.availability !== "out_of_stock");
-        if (refined.maxPriceMinor && refined.maxPriceMinor > 0) {
-          const cap = Math.round(refined.maxPriceMinor * 1.1);
-          candidates = candidates.filter(
-            (offer) => offer.price.currency.toUpperCase() !== refined.currency.toUpperCase() || offer.price.amountMinor <= cap,
+        const available = candidates.filter((offer) => offer.availability !== "out_of_stock");
+        if (available.length > 0) candidates = available;
+        if (latestIntent.maxPriceMinor && latestIntent.maxPriceMinor > 0) {
+          const cap = Math.round(latestIntent.maxPriceMinor * 1.1);
+          const withinBudget = candidates.filter(
+            (offer) => offer.price.currency.toUpperCase() !== latestIntent.currency.toUpperCase()
+              || offer.price.amountMinor <= cap,
           );
-        }
-        const onScouted = candidates.filter((offer) => siteDomains.some((domain) => hostMatchesDomain(offer.seller.domain, domain)));
-        if (onScouted.length >= 5) candidates = onScouted;
-
-        // Demo fallback — only when NO live search source is configured. In
-        // that pure-demo case the local catalog keeps the flow visible. When a
-        // live source IS configured but came back empty (transient web-search
-        // miss), do NOT swap in the demo catalog: showing mock mice for, say, a
-        // headphones query is exactly the "weird result" we want to avoid. Emit
-        // an honest empty result with a retry hint instead (handled below).
-        const liveConfigured = Boolean(process.env.OPENAI_API_KEY || process.env.SERPAPI_API_KEY);
-        let usedFallback = false;
-        if (candidates.length === 0 && !liveConfigured) {
-          candidates = dedupeOffers(mockOffers);
-          usedFallback = true;
+          if (withinBudget.length > 0) candidates = withinBudget;
         }
 
-        // Availability + image validation in a single product-page pass: dead
-        // listings (404/410) are dropped and missing photos backfilled at once,
-        // so this stays within the route's response deadline. When enough
-        // working photos exist, placeholder-only candidates do not enter final
-        // selection.
-        const prioritized = await prioritizeOffersWithImages(candidates);
-        if (closed) return;
-        candidates = prioritized.offers;
-        const droppedStale = prioritized.removed;
-
+        latestLive = candidates;
+        latestSources = {
+          shopify: 0,
+          googleShopping: google.length,
+          onlineAgent: online.length,
+          sitesScanned: sites.length,
+          model: configuredShoppingModel,
+          suggestions: 0,
+        };
         send({ type: "matches", matched: matchesBySite(candidates, siteDomains) });
-        const selectionPool = prioritized.withImages >= 5
-          ? prioritized.offers.slice(0, prioritized.withImages)
-          : prioritized.offers;
         send({
           type: "stage",
           id: "scan",
           status: "done",
-          detail: `${candidates.length} in-stock products${droppedStale > 0 ? ` · ${droppedStale} stale removed` : ""} · ${prioritized.withImages} verified photos`,
+          detail: candidates.length
+            ? `${candidates.length} live prices found across stores`
+            : "No live prices returned — preparing researched suggestions",
         });
 
-        // Relevance engine — embed intent + candidates and shortlist by cosine
-        // similarity before the ranking agent runs.
-        send({ type: "stage", id: "relevance", status: "active" });
-        const { shortlist, similarity } = await matchByEmbedding(selectionPool, refined, 20);
-        if (closed) return;
-        send({ type: "stage", id: "relevance", status: "done", detail: `${shortlist.length} closest matches` });
-
-        // Ranking agent — pick the top 10 from the shortlist.
-        send({ type: "stage", id: "rank", status: "active" });
-        const selected = await rankOffers(shortlist, refined, 10);
-        if (closed) return;
-        const withSimilarity = selected.map((offer) => ({ ...offer, similarity: similarity[offer.offerId] }));
-        send({ type: "stage", id: "rank", status: "done", detail: `Top ${withSimilarity.length} selected` });
-
-        // Accuracy auditor — score each pick against the buyer's specifics.
-        send({ type: "stage", id: "audit", status: "active" });
-        const offers = await auditOffers(withSimilarity, refined, 10);
-        if (closed) return;
-        send({ type: "stage", id: "audit", status: "done" });
-
-        send({
-          type: "offers",
-          offers,
-          intent: refined,
-          sources: {
-            shopify: 0,
-            googleShopping: google.length,
-            onlineAgent: online.length,
-            sitesScanned: sites.length,
-            model: configuredShoppingModel,
-          },
-        });
-        if (offers.length === 0) {
-          const message = liveConfigured
-            ? "Live search came back empty this time — try again, or rephrase a bit more specifically."
-            : "No verified offers found. Try broader wording.";
-          send({ type: "warning", message });
-        } else if (usedFallback) {
-          const message = process.env.OPENAI_API_KEY
-            ? "Live search hit a snag — showing demo catalog. Try again for live offers."
-            : "Showing demo catalog — connect a search key for live web offers.";
-          send({ type: "warning", message });
+        if (latestLive.length === 0 && !latestResearch?.picks.length) {
+          latestResearch = await suggestProductModels(latestIntent);
+          if (closed) return;
         }
-        send({ type: "done" });
-        finish();
+
+        send({ type: "stage", id: "rank", status: "active" });
+        const offers = latestLive.length
+          ? rankOffersLocally(latestLive, latestIntent, 10)
+          : rankOffersLocally(fallbackSuggestionOffers(latestIntent, latestResearch), latestIntent, 10);
+        latestSources = { ...latestSources, suggestions: latestLive.length ? 0 : offers.length };
+        send({ type: "stage", id: "rank", status: "done", detail: latestLive.length ? `Best prices for ${offers.length} picks` : `${offers.length} researched picks ready` });
+
+        if (latestLive.length > 0) {
+          const entry = { offers, intent: latestIntent, sources: latestSources, storedAt: Date.now() };
+          storeCached(query, country, entry);
+          if (latestIntent.searchQuery !== query) storeCached(latestIntent.searchQuery, country, entry);
+        }
+        finishWithBest();
       } catch (error) {
-        if (closed) return;
-        console.error("Discovery pipeline failed", error instanceof Error ? error.message : error);
-        send({ type: "error", message: error instanceof Error ? error.message : "Search failed" });
-        send({ type: "done" });
-        finish();
+        console.error("Discovery pipeline recovered", error instanceof Error ? error.message : error);
+        finishWithBest();
       } finally {
         if (deadlineTimer) clearTimeout(deadlineTimer);
       }
     },
     cancel() {
-      // Stop scheduling later agents once the client disconnects. In-flight
-      // provider calls finish naturally, then the next closed check exits.
       closed = true;
-      if (deadlineTimer) clearTimeout(deadlineTimer);
     },
   });
 

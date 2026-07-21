@@ -3,7 +3,10 @@ import type {
   ClarifyAnswer,
   ClarifyQuestion,
   Offer,
+  ProductResearch,
+  ProductResearchPick,
   RankedOffer,
+  RecommendationKind,
   RefinedIntent,
   ShoppingIntent,
 } from "./types";
@@ -115,6 +118,8 @@ async function responseJson<T>(
 function heuristicRefine(query: string, answers: ClarifyAnswer[], country: string): RefinedIntent {
   const words = query.trim().split(/\s+/).filter(Boolean);
   const hasNumber = /\d/.test(query);
+  const specificProduct = /\b(?=[a-z0-9-]*[a-z])(?=[a-z0-9-]*\d)[a-z0-9-]{3,}\b/i.test(query)
+    || /\b(?:nano s plus|playstation 5|xbox series [sx]|iphone \d+|galaxy s\d+)\b/i.test(query);
   // With clarifying answers in hand we always proceed. Otherwise a very short,
   // detail-free request is treated as too vague to search well.
   const readyForSearch = answers.length > 0 || words.length >= 5 || hasNumber;
@@ -123,9 +128,11 @@ function heuristicRefine(query: string, answers: ClarifyAnswer[], country: strin
     summary: query,
     maxPriceMinor: null,
     currency: country === "PL" ? "PLN" : country === "GB" ? "GBP" : country === "DE" ? "EUR" : "USD",
-    priorities: ["request match", "availability", "merchant confidence"],
+    priorities: ["request match", "price-to-quality", "best available price"],
     readyForSearch,
     understanding: `Looking for ${query}.`,
+    specificProduct,
+    productCategory: words.slice(-3).join(" ") || "product",
   };
 }
 
@@ -134,12 +141,14 @@ export async function understandQuery(
   answers: ClarifyAnswer[],
   country: string,
   memoryContext = "No previous shopping history.",
+  referenceImage = "",
 ): Promise<RefinedIntent> {
   if (!process.env.OPENAI_API_KEY) return heuristicRefine(query, answers, country);
   try {
     const answerText = answers.length
       ? `\nBuyer answered clarifying questions:\n${answers.map((a) => `- ${a.question} → ${a.answer}`).join("\n")}`
       : "";
+    const requestText = `Buyer country: ${country}\nAccount memory: ${memoryContext}\nRequest: ${query}${answerText}${referenceImage ? "\nA reference image is attached. Use it as a soft visual target unless the buyer asks for an exact match." : ""}`;
     return await responseJson<RefinedIntent>({
       model: shoppingModel,
       reasoning: { effort: "low" },
@@ -148,9 +157,17 @@ export async function understandQuery(
         {
           role: "system",
           content:
-            "You are the intent agent. Reframe the buyer's raw request into a precise product search intent. Preserve concrete constraints; prices are in minor currency units. Use account memory only as a soft preference when relevant; the current request always wins. Set readyForSearch=false ONLY when the request is too vague to return good matches (missing product category, or missing every meaningful constraint like budget, size, use case, or key feature). If clarifying answers are provided, set readyForSearch=true. 'understanding' is one buyer-facing sentence describing what you will search for. Always write searchQuery, summary, and understanding in English, even when the buyer writes in another language. Do not infer private or sensitive traits.",
+            "You are the intent agent. Reframe the buyer's raw request into a precise product search intent. Preserve concrete constraints; prices are in minor currency units. When a reference image is attached, identify the likely product category and useful visible attributes such as shape, material, color, style, features, and clearly readable brand/model text. Fuse those visual attributes with the buyer's words into a web-search-ready searchQuery. Treat the image as a soft visual reference unless the buyer explicitly requests an exact match. Use account memory only as a soft preference when relevant; the current request always wins. Set specificProduct=true only when the buyer names an exact, identifiable make and model or exact product line (for example Ledger Nano S Plus or LG GBV7280). Brand plus a generic category such as LG fridge, or a descriptive category such as mid-size fridge, is not specific. Set productCategory to a short generic English category. Set readyForSearch=false ONLY when the request is too vague to return good matches; an identifiable reference image counts as meaningful detail. If clarifying answers are provided, set readyForSearch=true. 'understanding' is one buyer-facing sentence describing what you will search for. Always write searchQuery, summary, productCategory, and understanding in English, even when the buyer writes in another language. Do not infer private or sensitive traits.",
         },
-        { role: "user", content: `Buyer country: ${country}\nAccount memory: ${memoryContext}\nRequest: ${query}${answerText}` },
+        {
+          role: "user",
+          content: referenceImage
+            ? [
+                { type: "input_text", text: requestText },
+                { type: "input_image", image_url: referenceImage },
+              ]
+            : requestText,
+        },
       ],
       text: {
         format: {
@@ -168,12 +185,14 @@ export async function understandQuery(
               priorities: { type: "array", items: { type: "string" }, maxItems: 5 },
               readyForSearch: { type: "boolean" },
               understanding: { type: "string" },
+              specificProduct: { type: "boolean" },
+              productCategory: { type: "string" },
             },
-            required: ["searchQuery", "summary", "maxPriceMinor", "currency", "priorities", "readyForSearch", "understanding"],
+            required: ["searchQuery", "summary", "maxPriceMinor", "currency", "priorities", "readyForSearch", "understanding", "specificProduct", "productCategory"],
           },
         },
       },
-    });
+    }, { attempts: 1, timeoutMs: 8_000 });
   } catch (error) {
     console.error("Intent agent failed", error instanceof Error ? error.message : error);
     return heuristicRefine(query, answers, country);
@@ -262,7 +281,7 @@ function dedupeByDomain<T extends { domain: string }>(sites: T[]): T[] {
   });
 }
 
-function fallbackSites(country: string): CandidateSite[] {
+export function defaultShoppingSites(country: string): CandidateSite[] {
   const global = [
     { domain: "amazon.com", category: "Marketplace" },
     { domain: "ebay.com", category: "Marketplace" },
@@ -309,7 +328,7 @@ function fallbackSites(country: string): CandidateSite[] {
 }
 
 export async function pickWebsites(intent: ShoppingIntent, country: string): Promise<CandidateSite[]> {
-  if (!process.env.OPENAI_API_KEY) return fallbackSites(country);
+  if (!process.env.OPENAI_API_KEY) return defaultShoppingSites(country);
   try {
     const result = await responseJson<{ sites: CandidateSite[] }>({
       model: shoppingModel,
@@ -357,14 +376,160 @@ export async function pickWebsites(intent: ShoppingIntent, country: string): Pro
         .map((site) => ({ ...site, domain: site.domain.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim().toLowerCase() }))
         .filter((site) => /\.[a-z]{2,}$/.test(site.domain)),
     );
-    return clean.length >= 6 ? clean.slice(0, 20) : fallbackSites(country);
+    return clean.length >= 6 ? clean.slice(0, 20) : defaultShoppingSites(country);
   } catch (error) {
     console.error("Site scout failed", error instanceof Error ? error.message : error);
-    return fallbackSites(country);
+    return defaultShoppingSites(country);
+  }
+}
+
+function productResearchSchema(maxItems = 6, minItems = 1) {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      category: { type: "string" },
+      summary: { type: "string" },
+      picks: {
+        type: "array",
+        minItems,
+        maxItems,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            id: { type: "string" },
+            model: { type: "string" },
+            kind: {
+              type: "string",
+              enum: ["expert_pick", "alternative"],
+            },
+            reason: { type: "string" },
+            searchQuery: { type: "string" },
+            estimatedPriceMinor: { type: "integer" },
+            currency: { type: "string" },
+            referenceUrl: { type: "string" },
+          },
+          required: ["id", "model", "kind", "reason", "searchQuery", "estimatedPriceMinor", "currency", "referenceUrl"],
+        },
+      },
+    },
+    required: ["category", "summary", "picks"],
+  };
+}
+
+function cleanResearch(result: ProductResearch, intent: ShoppingIntent): ProductResearch {
+  const seen = new Set<string>();
+  let expertAssigned = false;
+  const picks = (result.picks ?? []).flatMap((pick, index) => {
+    const model = String(pick.model ?? "").trim();
+    const key = model.toLowerCase().replace(/\W/g, "");
+    if (!model || !key || seen.has(key)) return [];
+    seen.add(key);
+    const kind: RecommendationKind = pick.kind === "expert_pick" && !expertAssigned ? "expert_pick" : "alternative";
+    if (kind === "expert_pick") expertAssigned = true;
+    const referenceUrl = safeHttps(pick.referenceUrl)
+      || `https://www.google.com/search?${new URLSearchParams({ q: `${model} buy` }).toString()}`;
+    return [{
+      id: String(pick.id || `pick-${index + 1}`).slice(0, 80),
+      model: model.slice(0, 180),
+      kind,
+      reason: String(pick.reason || "Promising match for the request.")
+        .replace(/\(\[[^\]]+\]\(https?:\/\/[^)]+\)\)/gi, "")
+        .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, "$1")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+        .slice(0, 360),
+      searchQuery: String(pick.searchQuery || `${model} best price`).trim().slice(0, 240),
+      estimatedPriceMinor: Number.isSafeInteger(pick.estimatedPriceMinor) && pick.estimatedPriceMinor > 0
+        ? pick.estimatedPriceMinor
+        : 0,
+      currency: normalizedCurrency(pick.currency, intent.currency),
+      referenceUrl,
+    } satisfies ProductResearchPick];
+  });
+  if (!expertAssigned && picks[0]) picks[0] = { ...picks[0], kind: "expert_pick" };
+  return {
+    category: String(result.category || "Product").trim().slice(0, 120),
+    summary: String(result.summary || "Researched models matching the request.").trim().slice(0, 400),
+    picks: picks.slice(0, 6),
+  };
+}
+
+export async function researchProductModels(intent: RefinedIntent, country: string): Promise<ProductResearch> {
+  if (intent.specificProduct || !process.env.OPENAI_API_KEY) {
+    return { category: intent.productCategory || "Product", summary: "Exact product supplied.", picks: [] };
+  }
+  try {
+    const result = await responseJson<ProductResearch>({
+      model: shoppingModel,
+      reasoning: { effort: "low" },
+      max_output_tokens: 1800,
+      tools: [{
+        type: "web_search",
+        search_context_size: "low",
+        user_location: { type: "approximate", country },
+      }],
+      tool_choice: "required",
+      input: [
+        {
+          role: "system",
+          content:
+            "You are a lean product researcher. The buyer described a category, not an exact model. Research current products and select 4 to 6 diverse exact make-and-model options satisfying the request and budget. Mark exactly one model expert_pick: the model most consistently recommended by credible expert comparisons for this buyer's constraints. Mark every other model alternative. Do not pre-classify models as budget, value, premium, quality, cheapest, or best price; live store prices will determine cheapest later. Explain each model using concrete fit, features, and tradeoffs without category labels. Do not evaluate merchants, scams, seller reliability, checkout, or delivery. estimatedPriceMinor is only a market estimate in requested currency. referenceUrl must support the recommendation. searchQuery must target that exact model plus best price. Write all fields in concise English and never put Markdown links inside reason or summary. Never invent a model.",
+        },
+        { role: "user", content: JSON.stringify({ country, intent }) },
+      ],
+      text: {
+        format: {
+          type: "json_schema",
+          name: "product_model_research",
+          strict: true,
+          schema: productResearchSchema(6, 4),
+        },
+      },
+    }, { attempts: 1, timeoutMs: 21_000 });
+    return cleanResearch(result, intent);
+  } catch (error) {
+    console.error("Product research failed", error instanceof Error ? error.message : error);
+    return { category: intent.productCategory || "Product", summary: "Product research was unavailable.", picks: [] };
+  }
+}
+
+export async function suggestProductModels(intent: RefinedIntent): Promise<ProductResearch> {
+  if (!process.env.OPENAI_API_KEY) {
+    return { category: intent.productCategory || "Product", summary: "Suggested search based on the request.", picks: [] };
+  }
+  try {
+    const result = await responseJson<ProductResearch>({
+      model: shoppingModel,
+      reasoning: { effort: "low" },
+      max_output_tokens: 1200,
+      input: [
+        {
+          role: "system",
+          content:
+            "You are a shopping fallback. Give up to 4 diverse, plausible exact product models for the buyer's request from your knowledge. Mark exactly one model expert_pick and every other model alternative. Do not label anything budget, value, premium, quality, cheapest, or best price. Do not claim current prices or availability. estimatedPriceMinor may be 0 when uncertain. Use an empty referenceUrl; the application will create a search link. If buyer specified one exact product, return that product as the single expert_pick. Never invent model names.",
+        },
+        { role: "user", content: JSON.stringify(intent) },
+      ],
+      text: {
+        format: {
+          type: "json_schema",
+          name: "fallback_product_suggestions",
+          strict: true,
+          schema: productResearchSchema(4, 1),
+        },
+      },
+    }, { attempts: 1, timeoutMs: 6_000 });
+    return cleanResearch(result, intent);
+  } catch (error) {
+    console.error("Fallback product suggestions failed", error instanceof Error ? error.message : error);
+    return { category: intent.productCategory || "Product", summary: "Suggested search based on the request.", picks: [] };
   }
 }
 
 type WebOffer = {
+  targetId: string;
   title: string;
   description: string;
   merchant: string;
@@ -401,21 +566,29 @@ function normalizedCurrency(value: string, fallback: string) {
   return "USD";
 }
 
-export async function searchOpenWeb(intent: ShoppingIntent, country: string, sites: string[] = []): Promise<Offer[]> {
+export async function searchOpenWeb(
+  intent: ShoppingIntent,
+  country: string,
+  sites: string[] = [],
+  research?: ProductResearch,
+): Promise<Offer[]> {
   const siteHint = sites.length
-    ? ` Prioritise these storefronts when they carry it: ${sites.slice(0, 20).join(", ")}. You may also use other reputable merchants.`
+    ? ` Check these storefronts first when they carry it: ${sites.slice(0, 20).join(", ")}. You may also use other merchants.`
     : "";
+  const targets = research?.picks.length
+    ? research.picks.map((pick) => ({ id: pick.id, model: pick.model, query: pick.searchQuery }))
+    : [{ id: "specific", model: intent.searchQuery, query: `${intent.searchQuery} best price` }];
   const result = await responseJson<{ offers: WebOffer[] }>({
     model: shoppingModel,
     reasoning: { effort: "low" },
-    max_output_tokens: 3200,
+    max_output_tokens: 2800,
     tools: [{
       type: "web_search",
-      search_context_size: "medium",
+      search_context_size: "low",
       user_location: { type: "approximate", country },
     }],
     tool_choice: "required",
-    input: `Search live online stores for: ${intent.searchQuery}. Return directly purchasable products that ship to ${country}. Include only prices and product URLs verified in search results. Prefer reputable merchants.${siteHint} Return up to 12 distinct offers.`,
+    input: `Find the lowest current prices from multiple online stores for these exact product targets: ${JSON.stringify(targets)}. Buyer request: ${intent.searchQuery}. Buyer country: ${country}.${siteHint} Return directly purchasable product pages only. The offer must be the exact target model, not a similar substitute. Include only prices and URLs visible in search results. Do not spend time judging merchant reliability, scams, reviews, checkout, or delivery. Set targetId to the matching target. Return up to 12 offers, with multiple stores per model when available.`,
     text: {
       format: {
         type: "json_schema",
@@ -432,6 +605,7 @@ export async function searchOpenWeb(intent: ShoppingIntent, country: string, sit
                 type: "object",
                 additionalProperties: false,
                 properties: {
+                  targetId: { type: "string" },
                   title: { type: "string" },
                   description: { type: "string" },
                   merchant: { type: "string" },
@@ -444,7 +618,7 @@ export async function searchOpenWeb(intent: ShoppingIntent, country: string, sit
                   availability: { type: "string", enum: ["in_stock", "out_of_stock", "unknown"] },
                   whyMatch: { type: "string" },
                 },
-                required: ["title", "description", "merchant", "priceMinor", "currency", "productUrl", "imageUrl", "rating", "reviewCount", "availability", "whyMatch"],
+                required: ["targetId", "title", "description", "merchant", "priceMinor", "currency", "productUrl", "imageUrl", "rating", "reviewCount", "availability", "whyMatch"],
               },
             },
           },
@@ -452,13 +626,14 @@ export async function searchOpenWeb(intent: ShoppingIntent, country: string, sit
         },
       },
     },
-  }, { attempts: 1, timeoutMs: 25_000 });
+  }, { attempts: 1, timeoutMs: 22_000 });
 
   return result.offers.flatMap((item, index) => {
     const productUrl = safeHttps(item.productUrl);
     const imageUrl = safeHttps(item.imageUrl) || "/product-placeholder.svg";
     if (!productUrl || !item.title.trim() || !Number.isSafeInteger(item.priceMinor) || item.priceMinor <= 0) return [];
     const host = new URL(productUrl).hostname;
+    const pick = research?.picks.find((candidate) => candidate.id === item.targetId);
     return [{
       offerId: `web-${crypto.randomUUID()}`,
       productId: `web-${index}-${host}`,
@@ -479,7 +654,59 @@ export async function searchOpenWeb(intent: ShoppingIntent, country: string, sit
       source: "openai_web" as const,
       checkoutMode: "external" as const,
       fetchedAt: new Date().toISOString(),
+      recommendationKind: pick?.kind ?? "alternative",
+      recommendationReason: pick?.reason ?? item.whyMatch.trim(),
+      recommendationModel: pick?.model ?? intent.searchQuery,
+      recommendationOrder: pick ? research?.picks.indexOf(pick) ?? index : index,
     }];
+  });
+}
+
+export function fallbackSuggestionOffers(intent: RefinedIntent, research?: ProductResearch): Offer[] {
+  const picks = research?.picks.length
+    ? research.picks
+    : [{
+        id: "fallback-request",
+        model: intent.searchQuery,
+        kind: "alternative" as const,
+        reason: "A suggested product search based on your request. Live price verification was unavailable.",
+        searchQuery: `${intent.searchQuery} best price`,
+        estimatedPriceMinor: 0,
+        currency: intent.currency,
+        referenceUrl: "",
+      }];
+  return picks.slice(0, 6).map((pick, index) => {
+    const productUrl = safeHttps(pick.referenceUrl)
+      || `https://www.google.com/search?${new URLSearchParams({ q: pick.searchQuery || `${pick.model} buy` }).toString()}`;
+    return {
+      offerId: `suggestion-${crypto.randomUUID()}`,
+      productId: `suggestion-${pick.id}-${index}`,
+      variantId: `suggestion-${pick.id}-${index}`,
+      title: pick.model,
+      description: pick.reason,
+      imageUrl: "/product-placeholder.svg",
+      seller: { name: "Research recommendation", domain: new URL(productUrl).hostname },
+      price: {
+        amountMinor: Math.max(0, pick.estimatedPriceMinor),
+        currency: normalizedCurrency(pick.currency, intent.currency),
+      },
+      shippingMinor: null,
+      availability: "unknown" as const,
+      rating: 0,
+      reviewCount: 0,
+      shippingEstimate: "Open search to check live availability",
+      options: [],
+      selectedOptions: [],
+      productUrl,
+      source: "ai_suggestion" as const,
+      checkoutMode: "external" as const,
+      fetchedAt: new Date().toISOString(),
+      recommendationKind: pick.kind,
+      recommendationReason: pick.reason,
+      recommendationModel: pick.model,
+      recommendationOrder: index,
+      priceIsEstimate: true,
+    };
   });
 }
 
@@ -487,6 +714,7 @@ export type ProductQuestionInput = {
   title: string;
   description: string;
   seller: string;
+  productUrl: string;
   priceMinor: number;
   currency: string;
   availability: string;
@@ -498,18 +726,56 @@ export type ProductQuestionInput = {
   selectedOptions: Array<{ name: string; label: string }>;
 };
 
-export async function answerProductQuestion(offer: ProductQuestionInput, question: string): Promise<string> {
-  const { answer } = await responseJson<{ answer: string }>({
+export type ProductConversationTurn = {
+  role: "user" | "assistant";
+  text: string;
+  offerTitle?: string;
+};
+
+export type ProductAnswerSource = { title: string; url: string };
+export type ProductAnswer = { answer: string; sources: ProductAnswerSource[] };
+
+function plainProductAnswer(value: string) {
+  return value
+    .replace(/\(\[[^\]]+\]\(https?:\/\/[^)]+\)\)/gi, "")
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export async function answerProductQuestion(
+  offer: ProductQuestionInput,
+  question: string,
+  history: ProductConversationTurn[] = [],
+  country = "PL",
+): Promise<ProductAnswer> {
+  const result = await responseJson<ProductAnswer>({
     model: shoppingModel,
     reasoning: { effort: "low" },
-    max_output_tokens: 500,
+    max_output_tokens: 1200,
+    tools: [{
+      type: "web_search",
+      search_context_size: "medium",
+      user_location: { type: "approximate", country },
+    }],
+    tool_choice: "required",
     input: [
       {
         role: "system",
         content:
-          "You are Parcel's shopping assistant. Answer the buyer's question about ONE product using only the provided facts. Never invent specs, stock, or prices. If a detail is not in the facts, say it is not listed and suggest how to confirm. Keep it to two or three sentences, plain and helpful.",
+          "You are Boscart's product research assistant. The current product is the anchor for this conversation. Answer follow-up questions naturally using the current product, recent conversation, and live web research. Search the web instead of refusing whenever the buyer asks to check, verify, compare, find current information, or asks about facts missing from the offer. Prefer the manufacturer's official product, support, security, and documentation pages; cross-check consequential claims with reputable independent sources when available. Never invent specifications, availability, incidents, guarantees, or prices. If sources conflict or a fact remains uncertain, say so clearly. For crypto or other financial-security questions, explain risks and operational safeguards without guaranteeing protection. Reply in the buyer's language. Give a useful direct answer, normally 2 to 6 short paragraphs. Answer must be plain text: no Markdown syntax, URLs, or inline citations. Put every link only in the structured sources field. Current product wins over older products in conversation unless the buyer explicitly refers back to one.",
       },
-      { role: "user", content: JSON.stringify({ product: offer, question }) },
+      {
+        role: "user",
+        content: JSON.stringify({
+          currentProduct: offer,
+          recentConversation: history.slice(-8),
+          question,
+        }),
+      },
     ],
     text: {
       format: {
@@ -519,13 +785,36 @@ export async function answerProductQuestion(offer: ProductQuestionInput, questio
         schema: {
           type: "object",
           additionalProperties: false,
-          properties: { answer: { type: "string" } },
-          required: ["answer"],
+          properties: {
+            answer: { type: "string" },
+            sources: {
+              type: "array",
+              maxItems: 5,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  title: { type: "string" },
+                  url: { type: "string" },
+                },
+                required: ["title", "url"],
+              },
+            },
+          },
+          required: ["answer", "sources"],
         },
       },
     },
-  });
-  return answer.trim();
+  }, { attempts: 2, timeoutMs: 30_000 });
+  return {
+    answer: plainProductAnswer(result.answer),
+    sources: result.sources
+      .flatMap((source) => {
+        const url = safeHttps(source.url);
+        return url && source.title.trim() ? [{ title: source.title.trim().slice(0, 120), url }] : [];
+      })
+      .slice(0, 5),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -672,32 +961,62 @@ export async function auditOffers(offers: RankedOffer[], intent: ShoppingIntent,
 
 type RankResult = { offerId: string; score: number; reason: string };
 
-function fallbackRank(offers: Offer[], intent: ShoppingIntent, limit = 10): RankedOffer[] {
+export function rankOffersLocally(offers: Offer[], intent: ShoppingIntent, limit = 10): RankedOffer[] {
   const localCurrency = intent.currency.toUpperCase();
-  return offers
+  const scored = offers
     .map((offer) => {
       let score = 55;
       if (offer.availability === "in_stock") score += 15;
       if (offer.price.currency === localCurrency) score += 8;
-      if (offer.checkoutMode === "agentic_ready") score += 8;
       if (offer.rating >= 4.5) score += 7;
       if (intent.maxPriceMinor && offer.price.currency === localCurrency && offer.price.amountMinor <= intent.maxPriceMinor) score += 7;
-      return { offer, score: Math.min(99, score) };
+      if (offer.source === "ai_suggestion") score -= 12;
+      const price = offer.price.amountMinor > 0 ? offer.price.amountMinor : Number.MAX_SAFE_INTEGER;
+      return { offer, score: Math.max(20, Math.min(99, score)), price };
+    });
+
+  const groups = new Map<string, typeof scored>();
+  for (const item of scored) {
+    const key = (item.offer.recommendationModel || item.offer.title).toLowerCase().replace(/\W/g, "").slice(0, 100);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const representatives = [...groups.values()]
+    .map((group) => {
+      const confirmed = group.filter((item) => item.offer.availability === "in_stock");
+      const available = confirmed.length ? confirmed : group.filter((item) => item.offer.availability !== "out_of_stock");
+      const pool = available.length ? available : group;
+      return pool.sort((a, b) => a.price - b.price || b.score - a.score)[0];
     })
-    .sort((a, b) => b.score - a.score || a.offer.price.amountMinor - b.offer.price.amountMinor)
-    .slice(0, limit)
-    .map(({ offer, score }, index) => ({
+    .sort((a, b) => (a.offer.recommendationOrder ?? 99) - (b.offer.recommendationOrder ?? 99) || b.score - a.score || a.price - b.price);
+
+  const selected = representatives.slice(0, limit);
+  const cheapest = selected
+    .filter((item) => item.offer.source !== "ai_suggestion"
+      && !item.offer.priceIsEstimate
+      && item.offer.price.currency.toUpperCase() === localCurrency
+      && item.offer.price.amountMinor > 0
+      && item.offer.availability !== "out_of_stock")
+    .sort((a, b) => a.price - b.price)[0];
+
+  return selected.map(({ offer, score }, index) => ({
       ...offer,
+      offerBadges: [
+        ...(offer.offerId === cheapest?.offer.offerId ? ["cheapest" as const] : []),
+        ...(offer.recommendationKind === "expert_pick" ? ["most_recommended" as const] : []),
+      ],
       rank: index + 1,
       matchScore: score,
-      matchReason: offer.checkoutMode === "agentic_ready" ? "Strong match with verified merchant variant." : "Strong match from available live product data.",
+      matchReason: offer.recommendationReason
+        || (offer.source === "ai_suggestion"
+          ? "Research suggestion — open it to check a current store price."
+          : "Exact model match, ordered by current price and request fit."),
       autonomousEligible: false,
     }));
 }
 
 export async function rankOffers(offers: Offer[], intent: ShoppingIntent, limit = 10): Promise<RankedOffer[]> {
   if (offers.length === 0) return [];
-  if (!process.env.OPENAI_API_KEY) return fallbackRank(offers, intent, limit);
+  if (!process.env.OPENAI_API_KEY) return rankOffersLocally(offers, intent, limit);
   try {
     const compact = offers.slice(0, 30).map((offer) => ({
       offerId: offer.offerId,
@@ -765,10 +1084,10 @@ export async function rankOffers(offers: Offer[], intent: ShoppingIntent, limit 
         autonomousEligible: false,
       }];
     });
-    return result.length > 0 ? result.slice(0, limit) : fallbackRank(offers, intent, limit);
+    return result.length > 0 ? result.slice(0, limit) : rankOffersLocally(offers, intent, limit);
   } catch (error) {
     console.error("AI offer ranking failed", error instanceof Error ? error.message : error);
-    return fallbackRank(offers, intent, limit);
+    return rankOffersLocally(offers, intent, limit);
   }
 }
 

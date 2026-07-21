@@ -72,9 +72,34 @@ export type Offer = {
   selectedOptions: SelectedOption[];
   productUrl: string;
   checkoutUrl?: string;
-  source: "shopify_ucp" | "demo" | "google_shopping" | "openai_web";
+  source: "shopify_ucp" | "demo" | "google_shopping" | "openai_web" | "ai_suggestion";
   checkoutMode: "agentic_ready" | "external";
   fetchedAt: string;
+  recommendationKind?: RecommendationKind;
+  recommendationReason?: string;
+  recommendationModel?: string;
+  recommendationOrder?: number;
+  priceIsEstimate?: boolean;
+  offerBadges?: Array<"cheapest" | "most_recommended">;
+};
+
+export type RecommendationKind = "expert_pick" | "alternative";
+
+export type ProductResearchPick = {
+  id: string;
+  model: string;
+  kind: RecommendationKind;
+  reason: string;
+  searchQuery: string;
+  estimatedPriceMinor: number;
+  currency: string;
+  referenceUrl: string;
+};
+
+export type ProductResearch = {
+  category: string;
+  summary: string;
+  picks: ProductResearchPick[];
 };
 
 export type RankedOffer = Offer & {
@@ -103,6 +128,8 @@ export type ShoppingIntent = {
 export type RefinedIntent = ShoppingIntent & {
   readyForSearch: boolean;
   understanding: string;
+  specificProduct: boolean;
+  productCategory: string;
 };
 
 // Agent 2 output — clarifying questions surfaced as tiles above the search bar.
@@ -137,6 +164,7 @@ export type SearchSources = {
   onlineAgent: number;
   sitesScanned: number;
   model: string;
+  suggestions?: number;
 };
 
 export type PurchaseApproval = {
