@@ -31,6 +31,40 @@ def _locator(page, ref):
     return page.locator(f'[data-agent-ref="{ref}"]').first
 
 
+def _normalize_card_expiry(loc, value):
+    """Adapt MM/YYYY to the expiry format enforced by the target input.
+
+    Some card widgets cap a combined expiry field at five characters. Typing
+    12/2030 into one silently becomes 12/20, so normalize it before typing even
+    if the planner selected the wrong combination of vault placeholders.
+    """
+    match = re.fullmatch(r"\s*(0?[1-9]|1[0-2])\s*/\s*(20)?(\d{2})\s*", value or "")
+    if not match:
+        return value
+
+    month = match.group(1).zfill(2)
+    short_year = match.group(3)
+    try:
+        input_type = (loc.get_attribute("type") or "").lower()
+        max_length = loc.get_attribute("maxlength") or ""
+        hint = " ".join(
+            filter(None, [
+                loc.get_attribute("placeholder"),
+                loc.get_attribute("aria-label"),
+                loc.get_attribute("name"),
+            ])
+        ).lower()
+    except Exception:
+        return value
+
+    if input_type == "month":
+        return f"20{short_year}-{month}"
+    combined_hint = any(token in hint for token in ("mm/yy", "mm / yy", "expiry", "expiration", "ważność", "waznosc"))
+    if max_length.isdigit() and int(max_length) <= 5:
+        combined_hint = True
+    return f"{month}/{short_year}" if combined_hint else value
+
+
 def _click(page, ref):
     """Click by ref, degrading gracefully. Some elements (notably icon <a> links
     like a cart button) fail Playwright's actionability wait under Camoufox even
@@ -60,7 +94,8 @@ def act(browser, action, vault):
     elif kind == "type":
         loc = _locator(page, action["ref"])
         loc.fill("")  # fill() focuses the field; a separate click can time out
-        loc.type(_resolve(action.get("text", ""), vault), delay=25)
+        value = _resolve(action.get("text", ""), vault)
+        loc.type(_normalize_card_expiry(loc, value), delay=25)
     elif kind == "select":
         loc = _locator(page, action["ref"])
         val = (_resolve(action.get("text", ""), vault) or "").strip()

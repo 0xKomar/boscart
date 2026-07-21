@@ -32,6 +32,10 @@ Return EXACTLY ONE action as a single JSON object, nothing else. Valid actions:
 Rules:
 - For sensitive values use placeholders, NEVER literals: e.g. {"action":"type","ref":4,"text":"{{vault.email}}"}.
   The available vault keys are listed in the user message. Login username/password are {{vault.username}} / {{vault.password}}.
+- Card expiry formatting: for one combined MM/YY field use {{vault.card_expiry_mm_yy}}.
+  For separate fields use {{vault.exp_month}} plus {{vault.exp_year_short}} when the
+  year field expects YY, or {{vault.exp_year}} only when it explicitly expects YYYY.
+  Never put MM/YYYY into a combined expiry field.
 - Prefer testid/aria labels to guess intent. One logical step at a time.
 - Prefer #ref actions. For something you can SEE but that has NO usable #ref (an option inside a custom dropdown/flyout, a size tile, a canvas control), use click_xy with x,y as integers 0-1000 (fraction of image width/height). A fresh screenshot follows every action so you can verify it worked.
 - Fill ONE field per step with a SINGLE value. NEVER concatenate multiple values into one field.

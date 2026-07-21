@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -56,6 +56,8 @@ type PurchaseState =
 type ChatSource = { title: string; url: string };
 type ChatMessage = { id: string; role: "user" | "assistant"; text: string; offerTitle?: string; sources?: ChatSource[] };
 type ReferenceImage = { dataUrl: string; name: string };
+type HarnessCardInput = { cardNumber: string; expMonth: string; expYear: string; cvc: string; nameOnCard: string };
+type HarnessCardSummary = { connected: boolean; last4?: string; expMonth?: string; expYear?: string; nameOnCard?: string };
 
 const REFERENCE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -107,6 +109,10 @@ const CHECKOUT_PREFS: Record<string, string> = {
     "Prefer an online payment method: BLIK, card (Karta płatnicza), or fast bank transfer (Przelewy24 / tpay / Szybki przelew / Przelew tradycyjny). NEVER choose cash on delivery — do not pick 'za pobraniem', 'płatność przy odbiorze', 'płatność przy odbiorze kurierowi', or any pay-on-delivery option.",
   delivery: "Courier to the delivery address (Kurier / Dostawa na adres). Avoid pickup-point and parcel-locker pickers.",
 };
+const CARD_CHECKOUT_PREFS: Record<string, string> = {
+  ...CHECKOUT_PREFS,
+  payment: "Use card payment (Karta płatnicza) and fill the available card fields from the vault. Never choose cash on delivery.",
+};
 
 // Pull the first http(s) link out of a chat message so a pasted product URL can
 // be handed straight to the browser agent instead of the product-Q&A path.
@@ -139,6 +145,13 @@ const blankProfile: BuyerProfile = {
   city: "",
   postalCode: "",
   country: "PL",
+};
+const blankHarnessCard: HarnessCardInput = {
+  cardNumber: "",
+  expMonth: "",
+  expYear: "",
+  cvc: "",
+  nameOnCard: "",
 };
 
 // The pipeline the buyer sees animate, in order. Stage ids match the events the
@@ -293,11 +306,15 @@ function DetailsOnboarding({
   initial: BuyerProfile;
   busy: boolean;
   error: string;
-  onSubmit: (profile: BuyerProfile) => void;
+  onSubmit: (profile: BuyerProfile, card: HarnessCardInput) => void;
 }) {
   const [profile, setProfile] = useState(initial);
+  const [card, setCard] = useState<HarnessCardInput>({ ...blankHarnessCard, nameOnCard: initial.fullName });
   const update = (key: keyof BuyerProfile, value: string) => {
     setProfile((current) => ({ ...current, [key]: value }));
+  };
+  const updateCard = (key: keyof HarnessCardInput, value: string) => {
+    setCard((current) => ({ ...current, [key]: value }));
   };
 
   return (
@@ -309,7 +326,7 @@ function DetailsOnboarding({
           <h1>Where should we send it?</h1>
           <p>Save delivery details once. Boscart uses them only to prepare your purchase.</p>
         </div>
-        <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(profile); }}>
+        <form className="details-form" onSubmit={(event) => { event.preventDefault(); onSubmit(profile, card); }}>
           <label className="field full-field">
             <span>Full name</span>
             <input value={profile.fullName} onChange={(event) => update("fullName", event.target.value)} autoComplete="name" required />
@@ -347,6 +364,34 @@ function DetailsOnboarding({
               <option value="US">United States</option>
             </select>
           </label>
+          <section className="harness-card-fields full-field">
+            <div className="harness-card-heading">
+              <span className="payment-icon"><CreditCard weight="duotone" /></span>
+              <span><strong>Checkout agent card</strong><small>Optional. Saved locally in the gitignored harness vault for this MVP.</small></span>
+            </div>
+            <div className="harness-card-grid">
+              <label className="field full-field">
+                <span>Card number</span>
+                <input inputMode="numeric" autoComplete="cc-number" value={card.cardNumber} onChange={(event) => updateCard("cardNumber", event.target.value)} placeholder="1234 5678 9012 3456" />
+              </label>
+              <label className="field">
+                <span>Expiry month</span>
+                <input inputMode="numeric" autoComplete="cc-exp-month" value={card.expMonth} onChange={(event) => updateCard("expMonth", event.target.value)} placeholder="MM" maxLength={2} />
+              </label>
+              <label className="field">
+                <span>Expiry year</span>
+                <input inputMode="numeric" autoComplete="cc-exp-year" value={card.expYear} onChange={(event) => updateCard("expYear", event.target.value)} placeholder="YYYY" maxLength={4} />
+              </label>
+              <label className="field">
+                <span>CVC</span>
+                <input type="password" inputMode="numeric" autoComplete="cc-csc" value={card.cvc} onChange={(event) => updateCard("cvc", event.target.value)} placeholder="123" maxLength={4} />
+              </label>
+              <label className="field">
+                <span>Name on card</span>
+                <input autoComplete="cc-name" value={card.nameOnCard} onChange={(event) => updateCard("nameOnCard", event.target.value)} />
+              </label>
+            </div>
+          </section>
           {error && <div className="form-error" role="alert"><WarningCircle />{error}</div>}
           <button className="primary-button full-field" type="submit" disabled={busy}>
             {busy ? <SpinnerGap className="spin" /> : null}
@@ -1055,10 +1100,10 @@ function ResultsView({
               </div>
               <small>{purchase.offer.source === "demo"
                 ? "Price, stock, and payment capability are refreshed after confirmation. No charge is created when delegated payment is unavailable."
-                : "Boscart opens the store, fills your saved delivery details, and reaches the payment page. It stops before final payment for you to approve — no card is entered."}</small>
+                : "Boscart will use the card saved in the local harness vault and submit the merchant order. Clicking Pay with agent authorizes this purchase."}</small>
               <div className="purchase-actions">
                 <button className="secondary-button" onClick={dismissPurchase}>Cancel</button>
-                <button className="primary-button" onClick={confirmPurchase}>{purchase.offer.source === "demo" ? "Confirm autopay" : "Buy with agent"}</button>
+                <button className="primary-button" onClick={confirmPurchase}>{purchase.offer.source === "demo" ? "Confirm autopay" : "Pay with agent"}</button>
               </div>
             </>}
             {purchase.kind === "confirm_link" && <>
@@ -1122,6 +1167,46 @@ function ResultsView({
 }
 
 function AccountSheet({ account, onClose, onEdit, onConnectPayment, onSignOut }: { account: AccountSnapshot; onClose: () => void; onEdit: () => void; onConnectPayment: () => void; onSignOut: () => void }) {
+  const [harnessCard, setHarnessCard] = useState<HarnessCardSummary | null>(null);
+  const [editingCard, setEditingCard] = useState(false);
+  const [card, setCard] = useState<HarnessCardInput>({
+    ...blankHarnessCard,
+    nameOnCard: account.profile?.fullName ?? "",
+  });
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardError, setCardError] = useState("");
+  const [cardSaved, setCardSaved] = useState(false);
+
+  useEffect(() => {
+    void jsonRequest<{ card: HarnessCardSummary }>("/api/payment/harness-card")
+      .then((data) => setHarnessCard(data.card))
+      .catch(() => setHarnessCard({ connected: false }));
+  }, []);
+
+  const updateCard = (key: keyof HarnessCardInput, value: string) => {
+    setCard((current) => ({ ...current, [key]: value }));
+    setCardError("");
+    setCardSaved(false);
+  };
+
+  const saveHarnessCard = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setCardBusy(true);
+    setCardError("");
+    setCardSaved(false);
+    try {
+      const data = await jsonRequest<{ card: HarnessCardSummary }>("/api/payment/harness-card", card);
+      setHarnessCard(data.card);
+      setCard({ ...blankHarnessCard, nameOnCard: data.card.nameOnCard ?? account.profile?.fullName ?? "" });
+      setEditingCard(false);
+      setCardSaved(true);
+    } catch (caught) {
+      setCardError(errorMessage(caught));
+    } finally {
+      setCardBusy(false);
+    }
+  };
+
   return (
     <div className="account-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="account-sheet" role="dialog" aria-modal="true" aria-label="Account">
@@ -1129,6 +1214,59 @@ function AccountSheet({ account, onClose, onEdit, onConnectPayment, onSignOut }:
         <div className="account-section"><User weight="duotone" /><div><strong>{account.profile?.fullName ?? "No profile"}</strong><span>{account.profile?.email}</span></div></div>
         <div className="account-section"><MapPin weight="duotone" /><div><strong>{account.profile?.addressLine1 ?? "No address"}</strong><span>{account.profile ? `${account.profile.postalCode} ${account.profile.city}, ${account.profile.country}` : ""}</span></div></div>
         <div className="account-section"><CreditCard weight="duotone" /><div><strong>{account.payment.connected ? `${account.payment.brand ?? "Card"} ending ${account.payment.last4 ?? ""}` : "No payment method"}</strong><span>{account.payment.connected ? `${account.payment.funding ?? "card"} via Stripe` : "Connect a card to enable payment flows"}</span></div></div>
+        <section className="account-harness-card" aria-labelledby="agent-card-title">
+          <div className="account-harness-card-head">
+            <div>
+              <strong id="agent-card-title">Checkout agent card</strong>
+              <span>
+                {harnessCard === null
+                  ? "Checking saved card…"
+                  : harnessCard.connected
+                    ? `Card ending ${harnessCard.last4} · expires ${harnessCard.expMonth}/${harnessCard.expYear}`
+                    : "No card saved for agent checkout"}
+              </span>
+            </div>
+            {harnessCard !== null && !editingCard && (
+              <button className="quiet-button account-card-edit" type="button" onClick={() => { setEditingCard(true); setCardSaved(false); }}>
+                {harnessCard.connected ? "Change" : "Add card"}
+              </button>
+            )}
+          </div>
+          {cardSaved && <div className="account-card-success" role="status"><Check weight="bold" />Card updated</div>}
+          {editingCard && (
+            <form className="account-card-form" onSubmit={(event) => void saveHarnessCard(event)}>
+              <label className="field full-field">
+                <span>Card number</span>
+                <input inputMode="numeric" autoComplete="cc-number" value={card.cardNumber} onChange={(event) => updateCard("cardNumber", event.target.value)} placeholder="1234 5678 9012 3456" required />
+              </label>
+              <label className="field">
+                <span>Expiry month</span>
+                <input inputMode="numeric" autoComplete="cc-exp-month" value={card.expMonth} onChange={(event) => updateCard("expMonth", event.target.value)} placeholder="MM" maxLength={2} required />
+              </label>
+              <label className="field">
+                <span>Expiry year</span>
+                <input inputMode="numeric" autoComplete="cc-exp-year" value={card.expYear} onChange={(event) => updateCard("expYear", event.target.value)} placeholder="YYYY" maxLength={4} required />
+              </label>
+              <label className="field">
+                <span>CVC</span>
+                <input type="password" inputMode="numeric" autoComplete="cc-csc" value={card.cvc} onChange={(event) => updateCard("cvc", event.target.value)} placeholder="123" maxLength={4} required />
+              </label>
+              <label className="field">
+                <span>Name on card</span>
+                <input autoComplete="cc-name" value={card.nameOnCard} onChange={(event) => updateCard("nameOnCard", event.target.value)} required />
+              </label>
+              {cardError && <div className="form-error account-card-error" role="alert"><WarningCircle />{cardError}</div>}
+              <div className="account-card-actions full-field">
+                <button className="quiet-button" type="button" onClick={() => { setEditingCard(false); setCardError(""); }} disabled={cardBusy}>Cancel</button>
+                <button className="primary-button" type="submit" disabled={cardBusy}>
+                  {cardBusy ? <SpinnerGap className="spin" /> : <CreditCard weight="bold" />}
+                  Save card
+                </button>
+              </div>
+            </form>
+          )}
+          <small>Stored locally for this MVP. Enter all details again when replacing the card.</small>
+        </section>
         <div className="account-capability"><ShieldCheck weight="fill" /><p>{account.capabilities.delegatedCheckout ? "Delegated checkout connected" : "Cross-merchant autopay needs Shop Pay or UCP delegation"}</p></div>
         {!account.payment.connected && <button className="primary-button account-connect" onClick={onConnectPayment}>Connect debit card</button>}
         <button className="secondary-button" onClick={onEdit}>Edit details</button>
@@ -1262,11 +1400,14 @@ export default function Home() {
     return () => observer.disconnect();
   }, [offers, view]);
 
-  const saveProfile = async (profile: BuyerProfile) => {
+  const saveProfile = async (profile: BuyerProfile, card: HarnessCardInput) => {
     setBusy(true);
     setError("");
     try {
       const data = await jsonRequest<{ account: AccountSnapshot }>("/api/account", { profile });
+      if (card.cardNumber.trim()) {
+        await jsonRequest("/api/payment/harness-card", card);
+      }
       setAccount(data.account);
       setView(data.account.payment.connected ? "home" : "payment");
     } catch (caught) {
@@ -1650,13 +1791,15 @@ export default function Home() {
     sellerName: string;
     productId?: string;
     goal?: string;
+    completePayment?: boolean;
   }) => {
     const runId = crypto.randomUUID();
     const stages = [
       `Opening ${opts.sellerName}`,
       "Adding the item to the cart",
       "Filling your delivery details",
-      "Reaching the payment page",
+      opts.completePayment ? "Entering your saved card" : "Reaching the payment page",
+      ...(opts.completePayment ? ["Submitting the order"] : []),
     ];
     setPurchase({ kind: "working", message: stages[0], live: true });
     const timers = stages.slice(1).map((message, index) =>
@@ -1704,16 +1847,16 @@ export default function Home() {
         productId: opts.productId,
         title: opts.title,
         goal: opts.goal,
-        prefs: CHECKOUT_PREFS,
+        prefs: opts.completePayment ? CARD_CHECKOUT_PREFS : CHECKOUT_PREFS,
+        stopBeforePay: !opts.completePayment,
         runId,
         maxSteps: 40,
         timeoutMs: 240000,
       });
       stop();
-      // stop_before_pay is on, so the agent NEVER places the order — reaching the
-      // review/pay page means the order is *prepared*, not purchased. Report that
-      // honestly as "checkout ready", not "order confirmed".
-      if (result.reachedCheckout) {
+      if (opts.completePayment && result.outcome === "done") {
+        setPurchase({ kind: "done", reference: result.reason || "Merchant confirmation", mode: "browser_agent", title: opts.title });
+      } else if (result.reachedCheckout) {
         setPurchase({ kind: "handoff", title: opts.title, seller: opts.sellerName, message: result.reason, productUrl: result.productUrl });
       } else {
         setPurchase({ kind: "blocked", message: result.reason || "The browser agent could not complete checkout.", code: result.outcome });
@@ -1726,7 +1869,7 @@ export default function Home() {
   };
 
   const runBrowserCheckout = (offer: RankedOffer) =>
-    driveBrowserCheckout({ url: offer.productUrl, title: offer.title, sellerName: offer.seller.name, productId: offer.productId });
+    driveBrowserCheckout({ url: offer.productUrl, title: offer.title, sellerName: offer.seller.name, productId: offer.productId, completePayment: true });
 
   // Checkout on an arbitrary pasted product link — no offer object, so the goal
   // is generic and the store host stands in for title/seller.
@@ -1753,7 +1896,7 @@ export default function Home() {
 
   return (
     <>
-      {view === "details" && <DetailsOnboarding initial={account.profile ?? blankProfile} busy={busy} error={error} onSubmit={(profile) => void saveProfile(profile)} />}
+      {view === "details" && <DetailsOnboarding initial={account.profile ?? blankProfile} busy={busy} error={error} onSubmit={(profile, card) => void saveProfile(profile, card)} />}
       {view === "payment" && <PaymentOnboarding account={account} busy={busy} error={error} onBack={() => setView("details")} onConnect={() => void connectPayment()} onPreview={previewApp} />}
       {view === "home" && <HomeView account={account} query={query} setQuery={setQuery} onSearch={() => void runSearch(query, [], referenceImage)} recording={recordingTarget === "query"} transcribing={transcribing} onDictate={() => void toggleDictation("query")} onAccount={() => setAccountOpen(true)} onVoice={() => { if (voice.active) voice.stop(); else void voice.start(); }} voiceActive={voice.active && voice.mode === "search"} clarify={clarify} clarifyAnswers={clarifyAnswers} onPickAnswer={pickClarifyAnswer} onSubmitAnswers={submitClarifyAnswers} onSkipClarify={skipClarify} referenceImage={referenceImage} onReferenceImage={(image) => { setReferenceImage(image); setError(""); }} onReferenceImageError={setError} />}
       {view === "searching" && <SearchingView query={query} understanding={understanding} stages={stageState} sites={sites} matched={matched} />}

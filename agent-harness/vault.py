@@ -36,6 +36,16 @@ class Vault:
             except (ValueError, TypeError):
                 pass
 
+        # Merchant forms use several expiry formats. Give the planner explicit,
+        # preformatted keys so a combined MM/YY input never receives MM/YYYY and
+        # truncates 12/2030 into the incorrect value 12/20.
+        exp_month = str(self._flat.get("exp_month", "")).zfill(2)
+        exp_year = str(self._flat.get("exp_year", ""))
+        if exp_month and exp_year:
+            self._flat["exp_year_short"] = exp_year[-2:]
+            self._flat["card_expiry_mm_yy"] = f"{exp_month}/{exp_year[-2:]}"
+            self._flat["card_expiry_mmyy"] = f"{exp_month}{exp_year[-2:]}"
+
     def for_login(self, url_or_domain):
         """Return {username, password} for a domain, or None."""
         host = urlparse(url_or_domain).netloc or url_or_domain

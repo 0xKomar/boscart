@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { getAccount } from "@/lib/account-store";
 import { OfferResolutionError, resolveFreshOffer } from "@/lib/offers";
 import { buyerFromProfile, runBrowserAgent } from "@/lib/browser-agent";
@@ -64,6 +66,22 @@ export async function POST(request: Request) {
 
   if (!url || !/^https?:\/\//i.test(url)) {
     return NextResponse.json({ error: "A valid product url or productId is required" }, { status: 400 });
+  }
+
+  if (body.stopBeforePay === false) {
+    try {
+      const vaultPath = path.join(process.cwd(), "agent-harness", "vault.json");
+      const vault = JSON.parse(await readFile(vaultPath, "utf8")) as { sandbox_card?: Record<string, string> };
+      const card = vault.sandbox_card;
+      if (!card?.card_number || !card.exp_month || !card.exp_year || !card.cvc || !card.name_on_card) {
+        throw new Error("missing card fields");
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "Add a checkout agent card in Personal details first", code: "harness_card_required" },
+        { status: 409 },
+      );
+    }
   }
 
   const result = await runBrowserAgent({

@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 .env
 vault.json
+vault.json.tmp-*
 runs/
 *.png
 *.log
