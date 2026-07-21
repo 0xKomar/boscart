@@ -52,6 +52,16 @@ type PurchaseState =
   | { kind: "handoff"; title: string; seller: string; message: string; productUrl: string }
   | { kind: "blocked"; message: string; code?: string };
 
+// Default checkout preferences handed to the browser agent's planner. Forces an
+// online payment method and blocks cash-on-delivery — otherwise the site
+// playbooks pick "za pobraniem" / "płatność przy odbiorze" as their no-card
+// default. The planner honors these when a page offers a choice.
+const CHECKOUT_PREFS: Record<string, string> = {
+  payment:
+    "Prefer an online payment method: BLIK, card (Karta płatnicza), or fast bank transfer (Przelewy24 / tpay / Szybki przelew / Przelew tradycyjny). NEVER choose cash on delivery — do not pick 'za pobraniem', 'płatność przy odbiorze', 'płatność przy odbiorze kurierowi', or any pay-on-delivery option.",
+  delivery: "Courier to the delivery address (Kurier / Dostawa na adres). Avoid pickup-point and parcel-locker pickers.",
+};
+
 // Pull the first http(s) link out of a chat message so a pasted product URL can
 // be handed straight to the browser agent instead of the product-Q&A path.
 function extractProductUrl(text: string): string | null {
@@ -1507,6 +1517,7 @@ export default function Home() {
         productId: opts.productId,
         title: opts.title,
         goal: opts.goal,
+        prefs: CHECKOUT_PREFS,
         runId,
         maxSteps: 40,
         timeoutMs: 240000,

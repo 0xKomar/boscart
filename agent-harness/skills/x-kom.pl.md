@@ -19,7 +19,7 @@ URLs: cart `/koszyk`, login `/zamowienie/logowanie-lub-rejestracja`, order `/zam
   - **"Telefon"** (`phoneNumber`) → phone (9 digits).
   - **"E-mail"** (`email`) → email.
   - Save/confirm the address.
-- **Sposób płatności** — options include **BLIK**, **Szybki przelew / tpay**, **Karta płatnicza**, **Google Pay**, **Apple Pay**, **BLIK Płacę Później**, **PayPo**, **Przelew tradycyjny**, **Płatność przy odbiorze**. Pick the method matching the user's payment preference; if none set, choose **"Płatność przy odbiorze"** (no card). Do NOT enter card numbers under stop_before_pay.
+- **Sposób płatności** — options include **BLIK**, **Szybki przelew / tpay**, **Karta płatnicza**, **Google Pay**, **Apple Pay**, **BLIK Płacę Później**, **PayPo**, **Przelew tradycyjny**, **Płatność przy odbiorze**. Pick the method matching the user's payment preference; if none set, choose an online method — **BLIK** (or **Karta płatnicza**). Do NOT default to **"Płatność przy odbiorze"** (cash on delivery); only pick it if the buyer's preference explicitly asks for pay-on-delivery. Do NOT enter card numbers under stop_before_pay.
 - Tick **"Akceptuję regulamin sklepu"** if required to proceed (do not tick optional marketing/opinion consents).
 - Click **"Przejdź do podsumowania"** → Podsumowanie (step 4).
 
