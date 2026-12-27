@@ -1,97 +1,101 @@
-# Parcel
+# Boscart (Start Warsaw Hackathon — July 2026)
 
-Parcel is a mobile-first shopping agent prototype. It onboards delivery details and a tokenized card, accepts typed or dictated shopping requests, searches Shopify plus online stores, ranks the best five offers, keeps one offer centered in a snap carousel, and accepts a purchase command from the floating input.
+> **Agentic shopping assistant** that turns natural-language or spoken product requests into audited, ranked offers across online stores — paired with a dual-track checkout architecture (delegated payment protocols + stealth browser-agent fallback).
 
-## What is real
+![Boscart personalized shopping home screen](docs/screenshots/boscart-home.png)
 
-- OpenAI structured intent extraction and offer ranking
-- OpenAI audio transcription with no talking voice agent
-- Shopify Global Catalog discovery when enabled
-- Google Shopping discovery through optional SerpAPI
-- OpenAI web-search fallback when SerpAPI is absent
-- Stripe-hosted card setup; raw card data never enters Parcel
-- Fresh server-side offer checks and exact purchase-command validation
-- Autonomous Stripe test payments for app-owned demo inventory only
+<details>
+<summary>Onboarding &amp; account creation view</summary>
 
-## Important payment boundary
+![Boscart account onboarding screen](docs/screenshots/boscart-onboarding.png)
 
-A Stripe PaymentMethod belongs to this app's Stripe merchant account. It cannot pay an unrelated Shopify or Google Shopping merchant. Charging that card in Parcel would transfer money to Parcel without purchasing or fulfilling the external product.
+</details>
 
-Real invisible cross-merchant purchase requires a merchant-compatible delegated payment credential and checkout API, such as an approved Shop Pay buyer token/UCP integration or a compatible Stripe Shared Payment Token seller integration. Until those platform permissions exist, Parcel blocks external autopay and states that no payment was created. It never fakes an order confirmation.
+## Concept
 
-## Environment
+Online shopping still requires opening dozens of tabs, comparing inconsistent specs, and manually filling shipping and checkout forms on every merchant site. Built during the **Start Warsaw Hackathon (July 2026)**, **Boscart** (originally prototyped as *Parcel*) explores a mobile-first, conversational shopping agent with two core principles:
 
-Copy the template:
+1. **Multi-agent discovery and accuracy auditing** — Instead of returning raw search links, a streaming pipeline understands user constraints, asks clarifying questions when a request is underspecified, scouts up to 20 candidate storefronts, ranks the top offers, and audits specification accuracy before presenting a focused card carousel.
+2. **Honest two-track checkout architecture**:
+   - **Track A (Protocol / Tokenized path):** Uses Stripe Checkout tokenized card onboarding (raw card numbers never touch the app) and supports autonomous Stripe test charges *strictly* for app-owned demo inventory. It blocks external autopay when delegated merchant credentials (such as Shop Pay/UCP or Stripe Shared Payment Tokens) are unavailable, never faking an order confirmation.
+   - **Track B (Browser-agent fallback in `agent-harness/`):** A Python **Camoufox** (stealth Firefox / Playwright) + LLM vision/accessibility-tree agent running an `observe → decide → act → recover` loop with per-domain playbooks (`skills/`), cached trajectories, and placeholder-based vault substitution (`{{vault.*}}`). On arbitrary live merchants, it fills delivery details and reaches the payment/review step, then hands off cleanly to the human for payment, 3-D Secure/OTP, or CAPTCHA gates.
+
+## Achieved Prototype
+
+What is implemented and verified in this repository:
+
+- **Next.js 15 / React 19 / TypeScript web application (`app/`, `lib/`):**
+  - Account authentication and persistent buyer profile + shopping memory backed by Supabase Auth metadata (`/api/auth/*`, `/api/account`).
+  - Personalized home screen with time-of-day greeting, recent-search memory context, typed input, audio dictation (`/api/transcribe`), and conversational voice mode (`/api/voice/*`, `/api/realtime-token`).
+  - Streaming NDJSON multi-agent product discovery pipeline (`/api/discovery/search`) integrating OpenAI structured extraction/ranking, Shopify Global Catalog (UCP), optional SerpAPI Google Shopping, and OpenAI web-search fallback.
+  - Snap-carousel offer results with spec-match audit badges, per-offer Q&A chat (`/api/products/ask`), and direct pasted product-URL checkout handoff.
+  - Tokenized Stripe test-mode card setup (`/api/payment/setup`) with live-key safety locks and explicit cross-merchant payment boundaries.
+- **Browser Checkout Agent (`agent-harness/`):**
+  - Python Camoufox/Playwright execution harness (`runner.py`, `router.py`, `planner.py`, `vault.py`, `harness/*`) with live frame streaming into the web UI (`/api/purchase/browser-agent`), milestone tracking (`Cart → Address → Delivery → Payment → Review`), reusable domain skills (`skills/*.md`), and recorded trajectories (`trajectories/*.json`).
+- **Automated Verification:**
+  - TypeScript typechecking (`npm run typecheck`), production Next.js build (`npm run build`), and API safety smoke test suite (`scripts/smoke.mjs`).
+
+> **Scope note:** Production authentication hardening, persistent order ledgers, delegated cross-merchant payment onboarding (UCP / Stripe SPT), and fulfillment webhooks remain out of hackathon scope.
+
+## Igor's Contribution
+
+This repository (`0xKomar/hackathonstartwarsaw`) is Igor's hosted copy of the Start Warsaw Hackathon team prototype built together with teammates `KowaloskiX` (12 commits — browser checkout harness, skills, trajectories, custom-URL flow) and `cyprian` (11 commits — Supabase auth, multi-agent discovery, voice pipeline, checkout integration).
+
+Verifiable git evidence of Igor's (`komar <komarigor2006@gmail.com>`) direct contribution:
+
+- **Commit [`70f6add`](../../commit/70f6add)** (`2026-07-11`, branch `UI`, integrated into `main` via merge [`fd93117`](../../commit/fd93117) *"Merge main checkout harness into komar experience"*): **Polish shopping UI and personalize account experience** (`11 files changed, +249 / -34 lines`):
+  - Designed and integrated the sky/cloud hero visual language and brand assets (`public/boski-hero-clouds-tall.webp`, `public/sky-clouds.jpg`, `public/cart-logo-transparent.png`) alongside layout and styling polish in `app/globals.css` and `app/page.tsx`.
+  - Implemented personalized buyer greeting and account shopping memory persistence (`recentSearches`, `recentPurchases`) in `lib/account-store.ts`, `lib/types.ts`, and `app/page.tsx`.
+  - Improved Open Graph product image extraction (`lib/og-image.ts`) and refined discovery/purchase routes (`app/api/discovery/search/route.ts`, `app/api/purchase/autonomous/route.ts`, `lib/openai-shopping.ts`).
+
+## Running Locally
+
+### Prerequisites
+
+- **Node.js 20+** and `npm`
+- **Python 3.11+** (only if running the optional `agent-harness/` browser checkout agent)
+
+### 1. Configure environment
 
 ```bash
 cp .env.example .env.local
 ```
 
-Set these values directly in `.env.local`. Do not paste secrets into chat, source code, screenshots, or Git.
+Populate `.env.local` with your own local development keys (never commit `.env.local` or secrets):
 
-### OpenAI
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` — Supabase Auth for signup/login and profile metadata.
+- `OPENAI_API_KEY` — required for multi-agent discovery, offer ranking, and dictation.
+- `STRIPE_SECRET_KEY` — optional Stripe **test** key (`sk_test_...`); leave `ALLOW_STRIPE_LIVE_SETUP=false`.
+- `SERPAPI_API_KEY` — optional Google Shopping source (falls back to OpenAI web search when omitted).
 
-Required for AI ranking, web fallback, and dictation.
-
-1. Create a key at https://platform.openai.com/api-keys
-2. Set `OPENAI_API_KEY`
-3. Keep `OPENAI_SHOPPING_MODEL=gpt-5.6-luna`, or select another current Responses API model
-
-### Shopify
-
-Set `SHOPIFY_ENABLE_LIVE=true`. Global Catalog discovery uses the configured UCP agent profile and does not use a Shopify Admin API secret. A Shopify app secret such as `shpss_...` is not a buyer payment credential and should not be placed here.
-
-### Google Shopping
-
-Google does not provide a general public consumer-shopping search key through Merchant API. Parcel supports SerpAPI as an optional Google Shopping source:
-
-1. Create a key at https://serpapi.com/manage-api-key
-2. Set `SERPAPI_API_KEY`
-
-If omitted, OpenAI web search supplies the online-store source.
-
-### Stripe
-
-Use test mode for this prototype:
-
-1. Open https://dashboard.stripe.com/test/apikeys
-2. Create or reveal a test secret beginning with `sk_test_`
-3. Set `STRIPE_SECRET_KEY`
-4. Leave `ALLOW_STRIPE_LIVE_SETUP=false`
-5. Set `ENABLE_STRIPE_TEST_PURCHASES=true` only when testing app-owned demo inventory
-
-Any secret pasted into chat is compromised. Revoke it in Stripe and create a replacement. The app safety-locks live card setup unless `ALLOW_STRIPE_LIVE_SETUP=true`, and it never creates live external-product charges.
-
-`STRIPE_API_KEY` is accepted as a backward-compatible alias, but `STRIPE_SECRET_KEY` is the preferred name.
-
-## Run
+### 2. Install and run the web app
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Open http://localhost:3000.
+Open [http://localhost:3000](http://localhost:3000).
 
-The account store is in memory for the hackathon and resets when the server restarts. Stripe stores the actual card and Parcel stores only Stripe IDs plus brand and last four digits.
-
-## Verify
-
-With the app running:
+### 3. Verify build and checks
 
 ```bash
 npm run typecheck
-npm run test:smoke
 npm run build
+# With the server running locally:
+npm run test:smoke
 ```
 
-The smoke suite checks account validation, live discovery, the five-offer cap, invalid purchase commands, external-autopay blocking, and Stripe setup safety. It does not submit a card or create a charge.
+### 4. Optional: Browser-agent checkout harness (`agent-harness/`)
 
-## Production work still required
+```bash
+cd agent-harness
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m camoufox fetch
+cp .env.example .env
+cp vault.example.json vault.json
+python runner.py --target saucedemo
+```
 
-- Real authentication and encrypted persistent account storage
-- CSRF protection and stricter abuse/rate controls
-- Transactional approval/idempotency records
-- Delegated Shop Pay/UCP or compatible seller payment onboarding
-- Fulfillment, tax, shipping-total, refund, and confirmation webhooks
-- Privacy policy, terms, PCI scope review, and merchant/payment-provider approval
+See [`agent-harness/README.md`](agent-harness/README.md) and [`agent-harness/hackathon.md`](agent-harness/hackathon.md) for harness architecture and target configuration.
