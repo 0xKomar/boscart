@@ -1,4 +1,6 @@
-# Boscart (Start Warsaw Hackathon — July 2026)
+# bosCart
+
+**1st place · Boski challenge · OpenAI × START Warsaw Hackathon · July 2026**
 
 > **Agentic shopping assistant** that turns natural-language or spoken product requests into audited, ranked offers across online stores — paired with a dual-track checkout architecture (delegated payment protocols + stealth browser-agent fallback).
 
@@ -41,9 +43,9 @@ What is implemented and verified in this repository:
 
 This repository (`0xKomar/hackathonstartwarsaw`) is Igor's hosted copy of the Start Warsaw Hackathon team prototype built together with teammates `KowaloskiX` (12 commits — browser checkout harness, skills, trajectories, custom-URL flow) and `cyprian` (11 commits — Supabase auth, multi-agent discovery, voice pipeline, checkout integration).
 
-Verifiable git evidence of Igor's (`komar <komarigor2006@gmail.com>`) direct contribution:
+Igor Komar worked on the shopping interface and account personalization.
 
-- **Commit [`70f6add`](../../commit/70f6add)** (`2026-07-11`, branch `UI`, integrated into `main` via merge [`fd93117`](../../commit/fd93117) *"Merge main checkout harness into komar experience"*): **Polish shopping UI and personalize account experience** (`11 files changed, +249 / -34 lines`):
+- **Commit [`70f6add`](https://github.com/0xKomar/hackathonstartwarsaw/commit/70f6add)** (`2026-07-11`, branch `UI`, integrated into `main` via merge [`fd93117`](https://github.com/0xKomar/hackathonstartwarsaw/commit/fd93117) *"Merge main checkout harness into komar experience"*): **Polish shopping UI and personalize account experience** (`11 files changed, +249 / -34 lines`):
   - Designed and integrated the sky/cloud hero visual language and brand assets (`public/boski-hero-clouds-tall.webp`, `public/sky-clouds.jpg`, `public/cart-logo-transparent.png`) alongside layout and styling polish in `app/globals.css` and `app/page.tsx`.
   - Implemented personalized buyer greeting and account shopping memory persistence (`recentSearches`, `recentPurchases`) in `lib/account-store.ts`, `lib/types.ts`, and `app/page.tsx`.
   - Improved Open Graph product image extraction (`lib/og-image.ts`) and refined discovery/purchase routes (`app/api/discovery/search/route.ts`, `app/api/purchase/autonomous/route.ts`, `lib/openai-shopping.ts`).
