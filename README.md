@@ -2,7 +2,7 @@
 
 **1st place · Boski challenge · OpenAI × START Warsaw Hackathon · July 2026**
 
-> **Agentic shopping assistant** that turns natural-language or spoken product requests into audited, ranked offers across online stores — paired with a dual-track checkout architecture (delegated payment protocols + stealth browser-agent fallback).
+Describe a product by voice or text. bosCart searches multiple stores, compares offers and shows the checkout process in a browser.
 
 ![Boscart personalized shopping home screen](docs/screenshots/boscart-home.png)
 
@@ -13,7 +13,7 @@
 
 </details>
 
-## Concept
+## How it works
 
 Online shopping still requires opening dozens of tabs, comparing inconsistent specs, and manually filling shipping and checkout forms on every merchant site. Built during the **Start Warsaw Hackathon (July 2026)**, **Boscart** (originally prototyped as *Parcel*) explores a mobile-first, conversational shopping agent with two core principles:
 
@@ -22,7 +22,7 @@ Online shopping still requires opening dozens of tabs, comparing inconsistent sp
    - **Track A (Protocol / Tokenized path):** Uses Stripe Checkout tokenized card onboarding (raw card numbers never touch the app) and supports autonomous Stripe test charges *strictly* for app-owned demo inventory. It blocks external autopay when delegated merchant credentials (such as Shop Pay/UCP or Stripe Shared Payment Tokens) are unavailable, never faking an order confirmation.
    - **Track B (Browser-agent fallback in `agent-harness/`):** A Python **Camoufox** (stealth Firefox / Playwright) + LLM vision/accessibility-tree agent running an `observe → decide → act → recover` loop with per-domain playbooks (`skills/`), cached trajectories, and placeholder-based vault substitution (`{{vault.*}}`). On arbitrary live merchants, it fills delivery details and reaches the payment/review step, then hands off cleanly to the human for payment, 3-D Secure/OTP, or CAPTCHA gates.
 
-## Achieved Prototype
+## Features
 
 What is implemented and verified in this repository:
 
@@ -38,17 +38,6 @@ What is implemented and verified in this repository:
   - TypeScript typechecking (`npm run typecheck`), production Next.js build (`npm run build`), and API safety smoke test suite (`scripts/smoke.mjs`).
 
 > **Scope note:** Production authentication hardening, persistent order ledgers, delegated cross-merchant payment onboarding (UCP / Stripe SPT), and fulfillment webhooks remain out of hackathon scope.
-
-## Igor's Contribution
-
-This repository (`0xKomar/hackathonstartwarsaw`) is Igor's hosted copy of the Start Warsaw Hackathon team prototype built together with teammates `KowaloskiX` (12 commits — browser checkout harness, skills, trajectories, custom-URL flow) and `cyprian` (11 commits — Supabase auth, multi-agent discovery, voice pipeline, checkout integration).
-
-Igor Komar worked on the shopping interface and account personalization.
-
-- **Commit [`70f6add`](https://github.com/0xKomar/hackathonstartwarsaw/commit/70f6add)** (`2026-07-11`, branch `UI`, integrated into `main` via merge [`fd93117`](https://github.com/0xKomar/hackathonstartwarsaw/commit/fd93117) *"Merge main checkout harness into komar experience"*): **Polish shopping UI and personalize account experience** (`11 files changed, +249 / -34 lines`):
-  - Designed and integrated the sky/cloud hero visual language and brand assets (`public/boski-hero-clouds-tall.webp`, `public/sky-clouds.jpg`, `public/cart-logo-transparent.png`) alongside layout and styling polish in `app/globals.css` and `app/page.tsx`.
-  - Implemented personalized buyer greeting and account shopping memory persistence (`recentSearches`, `recentPurchases`) in `lib/account-store.ts`, `lib/types.ts`, and `app/page.tsx`.
-  - Improved Open Graph product image extraction (`lib/og-image.ts`) and refined discovery/purchase routes (`app/api/discovery/search/route.ts`, `app/api/purchase/autonomous/route.ts`, `lib/openai-shopping.ts`).
 
 ## Running Locally
 
